@@ -16,10 +16,11 @@ feature set plus
 command substitution, and arithmetic expansion. The parser is a hand-written
 recursive descent over a single source file.
 .PP
-The shell prints the prompt
+At an interactive terminal the shell prints the prompt
 .RB \(lq "$ " \(rq
-before each line it reads. It runs interactively from a terminal or reads a
-script fed on standard input. There is no script-file operand and no
+before each line and echoes what is typed. When standard input is a pipe or a
+file it prints no prompt and does not echo, and simply runs the script. There
+is no script-file operand and no
 .B \-c
 option yet, so a script is run by redirecting it on standard input:
 .PP
@@ -114,6 +115,12 @@ list
 list
 .B done
 .IP \(bu 4
+.B until
+list
+.B do
+list
+.B done
+.IP \(bu 4
 .B for
 .I name
 .RB [ in
@@ -189,6 +196,24 @@ Declare variables in the current function's frame.
 .B kill
 Terminate a spawned child by its handle. This is meaningful only in the
 SKJEGG build; the POSIX build reports that it is unsupported.
+.TP
+.BI "set " "[\-\-] [arg ...]"
+Replace the positional parameters with the arguments. A leading
+.B \-\-
+is consumed. Option flags (such as
+.BR "set \-e" )
+are not supported, and a bare
+.B set
+leaves the parameters unchanged.
+.TP
+.BR true ", " false ", " :
+Set the exit status without running a program:
+.B true
+and
+.B :
+succeed,
+.B false
+fails.
 .PP
 Every other command is an external program, searched for through
 .BR PATH .
@@ -211,22 +236,27 @@ echo $((2 + 3 * 4))
 .B jsh
 does not yet implement a script-file operand or the
 .B \-c
-option, command-line filename globbing, the
-.B until
-loop, backquote
+option, command-line filename globbing, backquote
 .RB \(lq "`cmd`" \(rq
 substitution, or the built-ins
 .BR export ,
-.BR set ,
 .BR eval ,
 .BR exec ,
 .BR . ,
-.BR : ,
 and
 .BR test / [ .
 Use
 .B $(cmd)
 in place of backquotes.
+.PP
+There is no pipeline negation:
+.B !
+is an ordinary word character, so
+.B "[ a != b ]"
+works but
+.B "! cmd"
+runs a command named
+.BR ! .
 .SH SEE ALSO
 .BR sh (1)
 .PP

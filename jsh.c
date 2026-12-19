@@ -80,9 +80,10 @@
  * -----------------------------------------
  *
  * - Variables ($var, $1, $@, $#, $?, $$)
- * - Control flow (if/elif/else/fi, while/do/done, for/in/do/done,
- *   case/esac)
+ * - Control flow (if/elif/else/fi, while/do/done, until/do/done,
+ *   for/in/do/done, case/esac)
  * - Functions (NAME() { list; })
+ * - Built-ins true, false and : for a status without a program
  * - && / || short-circuit lists
  * - Here-documents (<<WORD)
  * - Subshells ( list )
@@ -120,8 +121,8 @@
  *     for the call's arguments and a local-variable frame per call
  * [x] variables, both global and local (the `local` built-in declares names in
  *     the current function frame)
- * [ ] remaining built-ins: export, set, eval, exec, dot (.), colon (:), test/[
- *     (break, continue, return, local and kill are done)
+ * [ ] remaining built-ins: export, eval, exec, dot (.), test/[
+ *     (break, continue, return, local, kill, set, true, false and : are done)
  *
  * References
  * ----------
@@ -319,7 +320,6 @@ enum toktype {
     T_RPAREN,   /* ) */
     T_LBRACE,   /* { */
     T_RBRACE,   /* } */
-    T_BANG,     /* ! */
     T_IF,
     T_ELSE,
     T_THEN,
@@ -328,6 +328,7 @@ enum toktype {
     T_FOR,
     T_IN,
     T_WHILE,
+    T_UNTIL,
     T_DO,
     T_DONE,
     T_CASE,
@@ -403,6 +404,7 @@ struct node_if {
 
 struct node_while {
     int type;       /* N_WHILE */
+    int negate;     /* until loops: run the body while the condition fails */
     struct node *cond;
     struct node *body;
 };
@@ -460,6 +462,10 @@ enum builtin {
     B_RETURN,
     B_LOCAL,
     B_KILL,
+    B_SET,
+    B_TRUE,
+    B_FALSE,
+    B_COLON,
 };
 
 /* function definition */
@@ -541,9 +547,9 @@ static const char * const builtin_list[] = {
     [B_EXIT] = "exit", [B_CD] = "cd",
     [B_BREAK] = "break", [B_CONTINUE] = "continue",
     [B_RETURN] = "return", [B_LOCAL] = "local",
-    [B_KILL] = "kill",
+    [B_KILL] = "kill", [B_SET] = "set",
+    [B_TRUE] = "true", [B_FALSE] = "false", [B_COLON] = ":",
 /* Not yet implemented:
- * [B_COLON] = ":",
  * [B_DOT] = ".",
  * [B_EXPORT] = "export",
  * [B_EVAL] = "eval",
@@ -611,6 +617,27 @@ static char **pos_params;
 static int pos_nparams;
 static char *pos_zero = "jsh";
 
+/*
+ * `set` installs new positional parameters into a malloc'd, NULL-terminated
+ * array owned by the current scope; pos_params then points at it. A function
+ * call saves and clears this, so a `set` inside a function affects only that
+ * call and its storage is freed when the call returns.
+ */
+static char **pos_owned;
+
+static void
+free_pos_owned(void)
+{
+    int i;
+
+    if (pos_owned == NULL)
+        return;
+    for (i = 0; pos_owned[i] != NULL; i++)
+        free(pos_owned[i]);
+    free(pos_owned);
+    pos_owned = NULL;
+}
+
 /****************************************************************************/
 
 int
@@ -630,7 +657,18 @@ main(int argc, char *argv[])
 
     while (!last_line) {
         drain_background();	/* collect finished background jobs */
+        /*
+         * A prompt only makes sense at an interactive terminal; a script read
+         * from a pipe or a file gets none, and no echo of its lines either.
+         * JOS and skjegg drive a cooked console whose isatty() is always 0, so
+         * they keep prompting rather than fall silent.
+         */
+#if defined(JOS) || defined(SKJEGG)
         full_write(STDOUT_FILENO, prompt, strlen(prompt));
+#else
+        if (terminal_mode)
+            full_write(STDOUT_FILENO, prompt, strlen(prompt));
+#endif
         if (xgetline() < 0) {
             break;
         }
@@ -818,7 +856,8 @@ xgetline(void)
         /* end the line on EOF, CR, or LF */
         if (e == 0 || c == '\n' || c == '\r') { /* CR/LF */
             if (e == 0) last_line = 1;
-            full_write(STDOUT_FILENO, crlf, 2);
+            if (terminal_mode)
+                full_write(STDOUT_FILENO, crlf, 2);
             linebuf_len = len;
             *p = 0;
             restore_term();
@@ -827,11 +866,13 @@ xgetline(void)
         if (c == '\b' || c == 127) { /* Backspace/Delete */
             if (len > 0) {
                 len--;
-                full_write(STDOUT_FILENO, "\b \b", 3); /* destructive erase */
+                if (terminal_mode)
+                    full_write(STDOUT_FILENO, "\b \b", 3); /* destructive erase */
             }
             continue;
         }
-        full_write(STDOUT_FILENO, &c, 1);
+        if (terminal_mode)
+            full_write(STDOUT_FILENO, &c, 1); /* echo as the user types */
         *p++ = c;
         len++;
     }
@@ -1062,7 +1103,8 @@ is_keyword_tok(int tok)
 {
     return tok == T_IF || tok == T_THEN || tok == T_ELSE || tok == T_ELIF
         || tok == T_FI || tok == T_FOR || tok == T_IN || tok == T_WHILE
-        || tok == T_DO || tok == T_DONE || tok == T_CASE || tok == T_ESAC;
+        || tok == T_UNTIL || tok == T_DO || tok == T_DONE || tok == T_CASE
+        || tok == T_ESAC;
 }
 
 /*
@@ -1387,7 +1429,7 @@ p_compound_cmd(void)
     int tok = peek_token();
 
     if (tok == T_IF) { return p_if_cmd(); }
-    else if (tok == T_WHILE) { return p_while_cmd(); }
+    else if (tok == T_WHILE || tok == T_UNTIL) { return p_while_cmd(); }
     else if (tok == T_FOR) { return p_for_cmd(); }
     else if (tok == T_CASE) { return p_case_cmd(); }
     else if (tok == T_LBRACE) {
@@ -1484,7 +1526,8 @@ p_while_cmd(void)
 {
     int tok = peek_token();
 
-    if (tok != T_WHILE) return NULL; /* not a while statement */
+    if (tok != T_WHILE && tok != T_UNTIL)
+        return NULL; /* not a while or until statement */
     next_token();
 
     struct node *cond = p_list();
@@ -1494,6 +1537,7 @@ p_while_cmd(void)
 
     struct node *n = node_alloc(sizeof(struct node_while));
     n->type = N_WHILE;
+    n->while_.negate = (tok == T_UNTIL);
     n->while_.cond = cond;
     n->while_.body = body;
 
@@ -1703,7 +1747,6 @@ lex_one(struct token *tok)
     case ')':  tok->type = T_RPAREN;  tok->str = s; lexpos++; return T_RPAREN;
     case '{':  tok->type = T_LBRACE;  tok->str = s; lexpos++; return T_LBRACE;
     case '}':  tok->type = T_RBRACE;  tok->str = s; lexpos++; return T_RBRACE;
-    case '!':  tok->type = T_BANG;    tok->str = s; lexpos++; return T_BANG;
     case '\n': tok->type = T_NEWLINE; tok->str = s; lexpos++; return T_NEWLINE;
     }
 
@@ -1785,6 +1828,8 @@ lex_one(struct token *tok)
         return tok->type = T_IN;
     } else if (len == 5 && !memcmp(s, "while", 5)) {
         return tok->type = T_WHILE;
+    } else if (len == 5 && !memcmp(s, "until", 5)) {
+        return tok->type = T_UNTIL;
     } else if (len == 4 && !memcmp(s, "case", 4)) {
         return tok->type = T_CASE;
     } else if (len == 4 && !memcmp(s, "esac", 4)) {
@@ -2575,6 +2620,8 @@ expand_fields(const char *s, char **argv, int *argc, int max)
     char *mask, *exp;
     const char *ifs;
     int i = 0, produced = 0;
+    int mark = arena_off;	/* expand_core's scratch (exp, mask) starts here */
+    int first = *argc;		/* the first field this call appends */
 
     exp = expand_core(s, &mask);
     ifs = cur_ifs();
@@ -2604,6 +2651,27 @@ expand_fields(const char *s, char **argv, int *argc, int max)
     if (!produced && exp[0] == '\0' &&
         (strchr(s, '"') != NULL || strchr(s, '\'') != NULL) && *argc < max)
         argv[(*argc)++] = exp;
+
+    /*
+     * The field strings are copied out of exp, so expand_core's scratch (the
+     * exp and mask buffers, at least 512 bytes a word) is now dead. Shift this
+     * call's fields down over it and drop the bump pointer, so a command or a
+     * `for` list with many words costs only its field bytes, not the scratch.
+     */
+    if (*argc == first) {
+        arena_off = mark;		/* no field produced: drop all scratch */
+    } else if (argv[first] == &arena[mark]) {
+        arena_off = mark + 1;		/* the empty field is exp[0]; keep its NUL */
+    } else {
+        char *wfirst = argv[first];
+        int wbytes = arena_off - (int)(wfirst - arena);
+        int k;
+
+        memmove(&arena[mark], wfirst, (unsigned)wbytes);
+        for (k = first; k < *argc; k++)
+            argv[k] = &arena[mark] + (argv[k] - wfirst);
+        arena_off = mark + wbytes;
+    }
 }
 
 /*
@@ -2741,6 +2809,44 @@ try_builtin(char *argv[])
         puts("kill: not supported in this build");
         last_status = 1;
 #endif
+        break;
+    case B_SET: /* set [--] [arg ...]: replace the positional parameters */
+        {
+            char **start = argv + 1;
+            int count = 0, i;
+
+            if (start[0] != NULL && strcmp(start[0], "--") == 0)
+                start++;
+            if (start[0] == NULL) {
+                /* bare `set` leaves the parameters unchanged; the option and
+                 * variable-listing forms are not implemented. */
+                last_status = 0;
+                break;
+            }
+            while (start[count] != NULL)
+                count++;
+            {
+                char **arr = malloc((count + 1) * sizeof *arr);
+
+                for (i = 0; i < count; i++)
+                    arr[i] = xstrdup(start[i]);
+                arr[count] = NULL;
+                free_pos_owned();
+                pos_owned = arr;
+                pos_params = arr;
+                pos_nparams = count;
+            }
+            last_status = 0;
+        }
+        break;
+    case B_TRUE:  /* true, false and : set a status without running a program */
+        last_status = 0;
+        break;
+    case B_FALSE:
+        last_status = 1;
+        break;
+    case B_COLON:
+        last_status = 0;
         break;
     }
 
@@ -3528,9 +3634,11 @@ execute_tree(struct node *n, int forked_flag)
         int eargc = n->cmd.argc;
         char **eargv = expand_args(&eargc, n->cmd.argv);
 
-        /* try built-in commands: exit, cd, ... */
+        /* try built-in commands: exit, cd, ... A builtin reports its outcome
+         * in last_status (0 success), which if/while/&& read, so propagate it
+         * rather than a flat success. */
         if (try_builtin(eargv))
-            return 0;
+            return last_status;
         /*
          * A defined function shadows an external command of the same name. Run
          * its body as an ordinary list (forked_flag 0): the body is not a single
@@ -3542,12 +3650,14 @@ execute_tree(struct node *n, int forked_flag)
             char **save_p = pos_params;
             int save_n = pos_nparams;
             char *save_0 = pos_zero;
+            char **save_owned = pos_owned;
             int save_depth = loop_depth;
             int rc;
 
             pos_zero = eargv[0];
             pos_params = eargv + 1;
             pos_nparams = eargc - 1;
+            pos_owned = NULL;	/* the call owns no set-storage of its own yet */
             /* a loop in the body is its own scope; break/continue must not
              * escape into a loop the caller is running */
             loop_depth = 0;
@@ -3566,6 +3676,8 @@ execute_tree(struct node *n, int forked_flag)
             loop_ctl = LC_NONE;
             loop_ctl_count = 0;
             loop_depth = save_depth;
+            free_pos_owned();	/* drop any params a `set` in the body installed */
+            pos_owned = save_owned;
             pos_params = save_p;
             pos_nparams = save_n;
             pos_zero = save_0;
@@ -3916,20 +4028,33 @@ execute_tree(struct node *n, int forked_flag)
         return update_last_status(child, wstatus);
 #endif
 
-    case N_WHILE:
+    case N_WHILE: {
+        /*
+         * The condition and body re-expand their words every pass, each
+         * expansion landing in the arena above where the loop began. Reset the
+         * bump pointer to that mark each pass so a loop runs any number of
+         * times in bounded memory. The parse tree sits below the mark and is
+         * untouched; values that must outlive a pass (variables) are copied
+         * into their own storage, not left in the arena.
+         */
+        int mark = arena_off;
+
         body_rc = 0;
         loop_depth++;
         while (1) {
+            arena_off = mark;
             silent_command_count++;
             rc = execute_tree(n->while_.cond, forked_flag);
             silent_command_count--;
-            if (rc) break;
+            if (n->while_.negate ? !rc : rc) break;
             body_rc = execute_tree(n->while_.body, forked_flag);
             if (func_return) break;
             if (loop_ctl_stop()) break;
         }
+        arena_off = mark;
         loop_depth--;
         return last_status = body_rc;
+    }
 
     case N_FOR: {
         /*
@@ -3951,11 +4076,22 @@ execute_tree(struct node *n, int forked_flag)
         body_rc = 0;
         loop_depth++;
         push_local_var_frame();
-        for (i = 0; i < fn; i++) {
-            set_local_var(n->for_.var, fwords[i]);
-            body_rc = execute_tree(n->for_.body, forked_flag);
-            if (func_return) break;
-            if (loop_ctl_stop()) break;
+        {
+            /*
+             * fwords was expanded above and sits below this mark, so it stays
+             * live; resetting to the mark after each pass reclaims only the
+             * body's expansions, keeping a long loop in bounded memory. The
+             * loop variable is copied into the frame, not held in the arena.
+             */
+            int mark = arena_off;
+
+            for (i = 0; i < fn; i++) {
+                set_local_var(n->for_.var, fwords[i]);
+                body_rc = execute_tree(n->for_.body, forked_flag);
+                arena_off = mark;
+                if (func_return) break;
+                if (loop_ctl_stop()) break;
+            }
         }
         pop_local_var_frame();
         loop_depth--;

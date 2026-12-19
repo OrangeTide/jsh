@@ -17,6 +17,9 @@ SRC     = jsh.c
 $(PROG): $(SRC)
 	$(CC) $(CSTD) $(CPPFLAGS) $(CFLAGS) -o $@ $(SRC)
 
+test: $(PROG)
+	./test.sh
+
 install: $(PROG)
 	mkdir -p $(DESTDIR)$(BINDIR) $(DESTDIR)$(MANDIR)
 	cp $(PROG) $(DESTDIR)$(BINDIR)/$(PROG)
@@ -28,4 +31,4 @@ uninstall:
 clean:
 	rm -f $(PROG)
 
-.PHONY: install uninstall clean
+.PHONY: test install uninstall clean

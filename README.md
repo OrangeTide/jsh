@@ -25,10 +25,19 @@ make install
 
 Set `PREFIX` or `DESTDIR` to install elsewhere.
 
+To run the test suite, which feeds scripts to the built binary and checks
+their output:
+
+```
+make test
+```
+
 ## Use
 
-jsh reads commands from standard input, one line at a time, and prints a
-`$ ` prompt before each read. Run it interactively, or feed it a script:
+jsh reads commands from standard input, one line at a time. At an interactive
+terminal it prints a `$ ` prompt before each line and echoes what you type;
+when standard input is a pipe or a file it stays quiet and just runs the
+script. Run it interactively, or feed it a script:
 
 ```
 jsh < script.sh
@@ -49,7 +58,8 @@ script, redirect it on standard input as shown above.
 - Assignments: `NAME=value`, including a leading `NAME=value` prefix on a
   command that sets the variable for that command.
 - Control flow: `if`/`elif`/`else`/`fi`, `while`/`do`/`done`,
-  `for NAME in words; do ... done`, and `case`/`esac` with glob patterns.
+  `until`/`do`/`done`, `for NAME in words; do ... done`, and `case`/`esac`
+  with glob patterns.
 - Functions: `name() { list; }`, called like any command. A call swaps in
   its own positional parameters and a local-variable frame.
 - Lists and pipelines: `;`, newline, `&&`, `||`, and `|`.
@@ -62,10 +72,15 @@ script, redirect it on standard input as shown above.
 
 ## Built-in commands
 
-`cd`, `exit`, `break [n]`, `continue [n]`, `return [n]`, `local`, and `kill`.
-Everything else is an external program, found through `PATH`. `kill` acts on
-a spawn handle and is only meaningful in the SKJEGG build; the POSIX build
-reports that it is unsupported.
+`cd`, `exit`, `break [n]`, `continue [n]`, `return [n]`, `local`, `kill`,
+`set`, `true`, `false`, and `:`. Everything else is an external program, found
+through `PATH`.
+
+`set [--] [arg ...]` replaces the positional parameters; option flags (such as
+`set -e`) are not supported, and a bare `set` leaves the parameters unchanged.
+`true`, `false`, and `:` only set the exit status. `kill` acts on a spawn
+handle and is only meaningful in the SKJEGG build; the POSIX build reports that
+it is unsupported.
 
 ## Not yet implemented
 
@@ -73,9 +88,9 @@ reports that it is unsupported.
 - Filename (pathname) globbing on the command line. The `*`, `?`, and `[...]`
   metacharacters are matched only in `case` patterns, not expanded against
   the filesystem.
-- The built-ins `export`, `set`, `eval`, `exec`, `.` (dot), `:` (colon), and
-  `test`/`[`.
-- The `until` loop.
+- The built-ins `export`, `eval`, `exec`, `.` (dot), and `test`/`[`.
+- Pipeline negation with a leading `!`. A `!` is an ordinary word character,
+  so `[ a != b ]` works but `! cmd` runs a command named `!`.
 - Backquote `` `cmd` `` substitution. Use `$(cmd)` instead.
 - `[[ ]]` tests, arrays, `select`, process substitution `<(...)`, and tilde
   expansion.
