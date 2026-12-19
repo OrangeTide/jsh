@@ -96,5 +96,15 @@ check 'set bare keeps'  'set a b; set; echo $#'             '2'
 check 'set in function' 'f() { set p q r; echo $#; }; set a b; f; echo $#' '3
 2'
 
+# --version prints "jsh <version>" from the @version line and exits
+want="jsh $(sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' jsh.c)"
+got=$("$jsh" --version)
+if [ "$got" = "$want" ]; then
+	pass=$((pass + 1))
+else
+	fail=$((fail + 1))
+	printf 'FAIL: --version\n  expected: %s\n  got:      %s\n' "$want" "$got"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

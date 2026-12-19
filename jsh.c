@@ -131,6 +131,11 @@
  *
  */
 
+/* The single source of truth for the version. The @version tag marks the line
+ * for the Makefile, which pulls the number out with sed; the shell itself
+ * prints it for `jsh --version`. */
+#define JSH_VERSION "0.1.0"	/* @version */
+
 #ifdef JOS
 /*
  * JOS build. The kernel has no POSIX layer, so pull in the JOS user API
@@ -643,6 +648,11 @@ free_pos_owned(void)
 int
 main(int argc, char *argv[])
 {
+    if (argc > 1 && strcmp(argv[1], "--version") == 0) {
+        puts("jsh " JSH_VERSION);
+        return 0;
+    }
+
     /* the shell's own arguments become the initial positional parameters */
     if (argc > 0) {
         pos_zero = argv[0];

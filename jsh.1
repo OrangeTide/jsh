@@ -5,6 +5,8 @@ jsh \- Jon's shell, a small Bourne-style command interpreter
 .B jsh
 .RI [ arg
 .IR ... ]
+.br
+.B jsh \-\-version
 .SH DESCRIPTION
 .B jsh
 reads commands from standard input and runs them. It covers a subset of the
@@ -38,6 +40,10 @@ holds the shell's own name and
 .BR $1 ,
 .BR $2 ,
 and so on hold the remaining operands.
+.SH OPTIONS
+.TP
+.B \-\-version
+Print the version and exit. This must be the first argument.
 .SH WORDS AND EXPANSION
 A word may carry single quotes, double quotes, and backslash escapes. Single
 quotes keep their contents literal. Double quotes keep spaces but still allow

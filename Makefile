@@ -14,8 +14,25 @@ MANDIR  ?= $(PREFIX)/share/man/man1
 PROG    = jsh
 SRC     = jsh.c
 
+# Pull the version straight out of the source, so the @version line in jsh.c
+# is the one place it is defined.
+VERSION := $(shell sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' $(SRC))
+
+DISTFILES = jsh.c Makefile README.md jsh.1 test.sh
+DISTNAME  = jsh-$(VERSION)
+
 $(PROG): $(SRC)
 	$(CC) $(CSTD) $(CPPFLAGS) $(CFLAGS) -o $@ $(SRC)
+
+version:
+	@echo $(VERSION)
+
+dist: $(DISTFILES)
+	rm -rf $(DISTNAME)
+	mkdir $(DISTNAME)
+	cp $(DISTFILES) $(DISTNAME)/
+	tar czf $(DISTNAME).tar.gz $(DISTNAME)
+	rm -rf $(DISTNAME)
 
 test: $(PROG)
 	./test.sh
@@ -29,6 +46,6 @@ uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/$(PROG) $(DESTDIR)$(MANDIR)/jsh.1
 
 clean:
-	rm -f $(PROG)
+	rm -f $(PROG) $(DISTNAME).tar.gz
 
-.PHONY: test install uninstall clean
+.PHONY: version dist test install uninstall clean

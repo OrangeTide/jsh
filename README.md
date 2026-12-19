@@ -32,6 +32,11 @@ their output:
 make test
 ```
 
+The version string lives in one place, the `@version` line in `jsh.c`. The
+build reads it from there: `make version` prints it, and `make dist` builds a
+`jsh-<version>.tar.gz` source tarball. The shell reports it with
+`jsh --version`.
+
 ## Use
 
 jsh reads commands from standard input, one line at a time. At an interactive
