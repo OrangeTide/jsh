@@ -1,0 +1,233 @@
+.TH JSH 1 "2026-12-18" "jsh" "User Commands"
+.SH NAME
+jsh \- Jon's shell, a small Bourne-style command interpreter
+.SH SYNOPSIS
+.B jsh
+.RI [ arg
+.IR ... ]
+.SH DESCRIPTION
+.B jsh
+reads commands from standard input and runs them. It covers a subset of the
+POSIX shell, roughly the Unix V7
+.B sh
+feature set plus
+.BR && ,
+.BR || ,
+command substitution, and arithmetic expansion. The parser is a hand-written
+recursive descent over a single source file.
+.PP
+The shell prints the prompt
+.RB \(lq "$ " \(rq
+before each line it reads. It runs interactively from a terminal or reads a
+script fed on standard input. There is no script-file operand and no
+.B \-c
+option yet, so a script is run by redirecting it on standard input:
+.PP
+.RS 4
+.nf
+jsh < script.sh
+.fi
+.RE
+.PP
+Any
+.I arg
+operands become the positional parameters.
+.B $0
+holds the shell's own name and
+.BR $1 ,
+.BR $2 ,
+and so on hold the remaining operands.
+.SH WORDS AND EXPANSION
+A word may carry single quotes, double quotes, and backslash escapes. Single
+quotes keep their contents literal. Double quotes keep spaces but still allow
+the
+.B $
+expansions. An unquoted expansion is split into separate words on whitespace.
+.PP
+Expansions are applied in this order:
+.IP 1. 4
+Variable substitution:
+.BR $var ,
+.BR ${var} ,
+and the specials
+.BR $? ,
+.BR $$ ,
+.BR $# ,
+.BR $@ ,
+.BR $* ,
+.B $0
+through
+.BR $9 ,
+and
+.BR ${NN} .
+.IP 2. 4
+Command substitution
+.BR $(cmd) .
+.IP 3. 4
+Arithmetic substitution
+.B $((expr))
+over integers.
+.IP 4. 4
+Field splitting of unquoted expansions on whitespace.
+.PP
+Filename (pathname) globbing is
+.B not
+performed on the command line. The
+.BR * ,
+.BR ? ,
+and
+.B [...]
+metacharacters are matched only in
+.B case
+patterns.
+.SH GRAMMAR
+.B jsh
+reads a list of commands separated by
+.B ;
+or newline. It supports pipelines with
+.BR | ,
+the short-circuit operators
+.B &&
+and
+.BR || ,
+and a trailing
+.B &
+to run a command in the background.
+.PP
+The compound commands are:
+.IP \(bu 4
+.B if
+list
+.B then
+list
+.RB [ elif
+list
+.B then
+list ]...
+.RB [ else
+list ]
+.B fi
+.IP \(bu 4
+.B while
+list
+.B do
+list
+.B done
+.IP \(bu 4
+.B for
+.I name
+.RB [ in
+word ...]
+.B ; do
+list
+.B done
+.IP \(bu 4
+.B case
+word
+.B in
+.RI [ pattern )
+list
+.BR ;; ]...
+.B esac
+.IP \(bu 4
+A subshell
+.BR "( list )"
+and a brace group
+.BR "{ list; }" .
+.PP
+A function is defined with
+.B name() { list; }
+and called like any command, with its operands as the positional parameters.
+.B return
+ends the call and
+.B local
+gives a variable a value that lasts only for the call.
+.SH REDIRECTION
+.TP
+.BI < file
+Redirect standard input from
+.IR file .
+.TP
+.BI > file
+Redirect standard output to
+.IR file ,
+truncating it.
+.TP
+.BI >> file
+Redirect standard output to
+.IR file ,
+appending.
+.TP
+.BI << WORD
+Read a here-document up to a line matching
+.IR WORD .
+.SH BUILTINS
+.TP
+.B cd
+Change the working directory.
+.TP
+.B exit
+Leave the shell with the last status.
+.TP
+.BI "break " [n]
+Leave
+.I n
+enclosing loops, one by default.
+.TP
+.BI "continue " [n]
+Resume the next iteration of the
+.IR n th
+enclosing loop, the innermost by default.
+.TP
+.BI "return " [n]
+Return from the current function with status
+.IR n .
+.TP
+.B local
+Declare variables in the current function's frame.
+.TP
+.B kill
+Terminate a spawned child by its handle. This is meaningful only in the
+SKJEGG build; the POSIX build reports that it is unsupported.
+.PP
+Every other command is an external program, searched for through
+.BR PATH .
+.SH EXIT STATUS
+The shell exits with the status of the last command it ran.
+.SH ENVIRONMENT
+.TP
+.B PATH
+The colon-separated list of directories searched for external commands.
+.SH EXAMPLES
+.nf
+x=hello
+echo "$x world"
+for i in a b c; do echo $i; done
+greet() { local g=hi; echo "$g $1"; }
+greet there
+echo $((2 + 3 * 4))
+.fi
+.SH LIMITATIONS
+.B jsh
+does not yet implement a script-file operand or the
+.B \-c
+option, command-line filename globbing, the
+.B until
+loop, backquote
+.RB \(lq "`cmd`" \(rq
+substitution, or the built-ins
+.BR export ,
+.BR set ,
+.BR eval ,
+.BR exec ,
+.BR . ,
+.BR : ,
+and
+.BR test / [ .
+Use
+.B $(cmd)
+in place of backquotes.
+.SH SEE ALSO
+.BR sh (1)
+.PP
+IEEE Std 1003.1-2017, Shell Command Language.

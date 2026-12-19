@@ -1,0 +1,97 @@
+# jsh, Jon's Shell
+
+A small Bourne-style command interpreter for tiny systems. jsh covers a
+subset of the POSIX shell, roughly the Unix V7 `sh` feature set plus `&&`,
+`||`, command substitution, and arithmetic expansion. It is a single
+hand-written file with a recursive-descent parser and no external
+dependencies beyond a C99 compiler and a POSIX C library.
+
+## Build
+
+```
+make
+```
+
+This produces the `jsh` binary. The build uses C99 and asks the C library
+for POSIX 2008 names (`PATH_MAX` and the terminal interface), so it compiles
+with `-std=c99 -D_POSIX_C_SOURCE=200809L`. Override `CC`, `CFLAGS`, or
+`PREFIX` on the `make` command line as usual.
+
+To install the binary and the man page under `/usr/local`:
+
+```
+make install
+```
+
+Set `PREFIX` or `DESTDIR` to install elsewhere.
+
+## Use
+
+jsh reads commands from standard input, one line at a time, and prints a
+`$ ` prompt before each read. Run it interactively, or feed it a script:
+
+```
+jsh < script.sh
+echo 'for i in a b c; do echo $i; done' | jsh
+```
+
+Any arguments after the program name become the positional parameters, so
+`$0` is the shell's own name and `$1`, `$2`, and so on hold the rest. The
+shell exits with the status of the last command it ran.
+
+jsh does not yet accept a script-file operand or the `-c` option. To run a
+script, redirect it on standard input as shown above.
+
+## What it supports
+
+- Variables: `$var`, `${var}`, and the specials `$?`, `$$`, `$#`, `$@`,
+  `$*`, `$0` through `$9`, and `${NN}`.
+- Assignments: `NAME=value`, including a leading `NAME=value` prefix on a
+  command that sets the variable for that command.
+- Control flow: `if`/`elif`/`else`/`fi`, `while`/`do`/`done`,
+  `for NAME in words; do ... done`, and `case`/`esac` with glob patterns.
+- Functions: `name() { list; }`, called like any command. A call swaps in
+  its own positional parameters and a local-variable frame.
+- Lists and pipelines: `;`, newline, `&&`, `||`, and `|`.
+- Redirections: `<`, `>`, `>>`, and here-documents `<<WORD`.
+- Grouping: subshells `( list )` and brace groups `{ list; }`.
+- Substitution: command substitution `$(cmd)` and arithmetic `$((expr))`.
+- Word handling: single quotes, double quotes, backslash escapes, and field
+  splitting on whitespace for unquoted expansions.
+- Background commands with a trailing `&`.
+
+## Built-in commands
+
+`cd`, `exit`, `break [n]`, `continue [n]`, `return [n]`, `local`, and `kill`.
+Everything else is an external program, found through `PATH`. `kill` acts on
+a spawn handle and is only meaningful in the SKJEGG build; the POSIX build
+reports that it is unsupported.
+
+## Not yet implemented
+
+- A script-file operand and the `-c` option.
+- Filename (pathname) globbing on the command line. The `*`, `?`, and `[...]`
+  metacharacters are matched only in `case` patterns, not expanded against
+  the filesystem.
+- The built-ins `export`, `set`, `eval`, `exec`, `.` (dot), `:` (colon), and
+  `test`/`[`.
+- The `until` loop.
+- Backquote `` `cmd` `` substitution. Use `$(cmd)` instead.
+- `[[ ]]` tests, arrays, `select`, process substitution `<(...)`, and tilde
+  expansion.
+
+## Build variants
+
+The same `jsh.c` builds for two embedded targets besides the host:
+
+- `-DJOS` builds against the JOS user API and its extended C library.
+- `-DSKJEGG` builds as a guest under the skjegg sandbox runner.
+
+Both targets replace the fork-and-exec process model with a spawn-and-wait
+model and stub out terminal control, since their consoles are line-cooked by
+the host. Neither target builds in this tree, because each needs headers from
+its own source tree. The default `make` builds only the host POSIX binary.
+
+## License
+
+The license is stated at the top of `jsh.c`.
