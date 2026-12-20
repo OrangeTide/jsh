@@ -2,7 +2,7 @@
 
 /*
  * Build (in the skjegg tree, which has fs.h and the syscall seam):
- *   cc jsh.c plat-skjegg.c          (spawn model, fd map; no capability flag)
+ *   cc -DPORT_HAVE_KILL jsh.c plat-skjegg.c      (spawn model, explicit fd map)
  *
  * jsh runs as a guest under skj-run, one sandbox per process, with no fork.
  * A command spawns a fresh sandbox and the shell waits on its handle. A child
@@ -12,9 +12,12 @@
  * fd map, not dup2, carries every redirect and pipe end. The host console is
  * cooked, so there is no raw tty.
  *
- * This file is a translation of the skjegg paths that lived in jsh.c before the
- * seam existed. It cannot be compiled in the host tree (it needs fs.h and the
- * emulator's syscall seam), so it has not been built here.
+ * This file cannot be compiled in the jsh host tree, which has no fs.h or
+ * syscall seam. It is built and tested in the skjegg tree, where its run-jsh.sh
+ * pairs this file with jsh.c against the fs-interpose libc and runs the demo
+ * under skj-run. It runs on the rv32 and ColdFire guests and build-verifies on
+ * the LP64 (arm64, x86-64) guests, so the spawn_req layout holds on both an
+ * ILP32 and an LP64 guest.
  */
 
 #include "port.h"
@@ -70,9 +73,17 @@ struct fdent {
  *************************************************************************/
 
 void port_init(void)         { }
-int  port_isatty(void)       { return 1; } /* cooked console, but interactive */
 void port_term_raw(void)     { }
 void port_term_restore(void) { }
+
+/*
+ * The guest has no isatty: skj-run wires fd 0 to a file, a pipe or the host
+ * console, and the sandbox cannot tell which. Report not-interactive so no
+ * prompt is printed, which keeps a piped or redirected script's captured output
+ * clean. A genuinely interactive session gets no prompt either, the accepted
+ * limitation of a cooked console that cannot detect a terminal.
+ */
+int  port_isatty(void)       { return 0; }
 
 /*************************************************************************
  * Process identity, environment, working directory
@@ -80,9 +91,18 @@ void port_term_restore(void) { }
 
 int   port_getpid(void)                            { return 1; } /* no pid namespace */
 char *port_getenv(const char *name)                { return getenv(name); }
-void  port_setenv(const char *name, const char *v) { setenv(name, v, 1); }
 char **port_environ(void)                          { extern char **environ; return environ; }
 int   port_chdir(const char *path)                 { return fs_chdir(path); }
+
+/*
+ * The guest libc reads the environment (getenv, environ) but cannot grow it:
+ * there is no setenv, and the spawn request carries no environment, so a child
+ * inherits the shell's mounts but not its variables. export therefore cannot
+ * propagate a name to a spawned child here; it stays a no-op. The shell still
+ * keeps exported names in its own variable table, so $VAR expansion in the
+ * shell is unaffected, and getenv still returns what skj-run passed in.
+ */
+void  port_setenv(const char *name, const char *v) { (void)name; (void)v; }
 
 /*************************************************************************
  * Byte and descriptor primitives

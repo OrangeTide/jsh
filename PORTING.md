@@ -169,17 +169,45 @@ Spawn model with `PORT_INHERIT_FDS`, built with mingw-w64 and run under wine by
   `test-win32.sh` builds a tiny multi-call tool (`echo`, `cat`, `upper`,
   `penv`) with mingw and puts it on the path wine hands the shell.
 
-### JOS (`plat-jos.c`) and skjegg (`plat-skjegg.c`) -- not built here
+### skjegg (`plat-skjegg.c`) -- built and tested in the skjegg tree
 
-Faithful translations of the JOS and skjegg paths that predate the seam. Each
-needs headers from its own source tree, so neither compiles in this repository
-and neither has been run since the refactor. JOS is spawn + inherited fds +
-freestanding libc; skjegg is spawn + explicit fd map. Both leave the console
-cooked. Known soft spots to check when first built in their trees: the
-`export` builtin now calls `port_getenv`/`port_setenv`/`port_environ`, which
-those libraries may not provide and a porter may need to stub. skjegg sets
-`PORT_HAVE_KILL` because `skj_kill` can signal a spawn handle and the guest has
-no external kill; JOS leaves it unset and `kill` is not a built-in there.
+jsh runs as a guest under skj-run, one sandbox per process, with no fork. It
+needs the skjegg headers (`fs.h` and the per-arch syscall seam), so it does not
+compile in this repository; it is built and tested in the skjegg tree, whose
+`run-jsh.sh` pairs this file with `jsh.c` against the fs-interpose libc and runs
+the demo under skj-run. Spawn model with an explicit fd map: a child inherits no
+descriptors, so its 0/1/2 come from an `{gfd, dst}` map the shell fills from its
+own fds, a pipe, or a redirect, and `PORT_SELF_FD_REBIND` is unset, so a `$(...)`
+body captures through `port_cmdsub_out` rather than a dup2 the model lacks.
+Lessons:
+
+- The console is cooked and the guest has no `isatty`: skj-run binds fd 0 to a
+  file, a pipe or the host console, and the sandbox cannot tell which.
+  `port_isatty` returns 0 so no prompt is printed, which keeps a piped script's
+  captured output clean. A genuinely interactive session gets no prompt either,
+  the accepted degrade. The pre-seam build did the same.
+- The `export` soft spot is real here. The guest libc reads the environment
+  (`getenv`, `environ`) but has no `setenv`, and the spawn request carries no
+  environment, so a child inherits the shell's mounts but not its variables.
+  `port_setenv` is therefore a no-op: `export` cannot propagate a name to a
+  spawned child. The shell still keeps exported names in its own variable table,
+  so `$VAR` expansion in the shell is unaffected.
+- `PORT_HAVE_KILL` is set, because `skj_kill` signals a spawn handle and the
+  guest has no external kill program to fall back on.
+- The spawn request is a row of pointer-width words, so it holds on an ILP32
+  guest (rv32, ColdFire, MIPS) and an LP64 guest (arm64, x86-64) alike. It runs
+  on the rv32 and ColdFire guests here and build-verifies on the LP64 HV guests.
+
+### JOS (`plat-jos.c`) -- not built here
+
+A faithful translation of the JOS path that predates the seam. It needs the JOS
+kernel headers (`u.h`, `clib.h`), so it does not compile in this repository and
+has not been run against the real kernel since the refactor. Spawn model with
+inherited fds and a freestanding libc; the console is cooked. It leaves
+`PORT_HAVE_KILL` unset, so `kill` is not a built-in and resolves as an external
+command. Soft spot to check when first built: the `export` builtin calls
+`port_getenv`/`port_setenv`/`port_environ`, which the JOS libc may not provide
+and a porter may need to stub, as the skjegg port did.
 
 ### DOS (`plat-dos.c`) -- built with Open Watcom, tested under dosbox
 
