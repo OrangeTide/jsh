@@ -196,7 +196,8 @@ Lessons:
   guest has no external kill program to fall back on.
 - The spawn request is a row of pointer-width words, so it holds on an ILP32
   guest (rv32, ColdFire, MIPS) and an LP64 guest (arm64, x86-64) alike. It runs
-  on the rv32 and ColdFire guests here and build-verifies on the LP64 HV guests.
+  on the rv32, ColdFire and MIPS guests here and build-verifies on the LP64 HV
+  guests (x86-64 runs where /dev/kvm works, else it build-verifies).
 
 ### JOS (`plat-jos.c`) -- not built here
 

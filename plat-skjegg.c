@@ -15,7 +15,7 @@
  * This file cannot be compiled in the jsh host tree, which has no fs.h or
  * syscall seam. It is built and tested in the skjegg tree, where its run-jsh.sh
  * pairs this file with jsh.c against the fs-interpose libc and runs the demo
- * under skj-run. It runs on the rv32 and ColdFire guests and build-verifies on
+ * under skj-run. It runs on the rv32, ColdFire and MIPS guests and build-verifies on
  * the LP64 (arm64, x86-64) guests, so the spawn_req layout holds on both an
  * ILP32 and an LP64 guest.
  */
