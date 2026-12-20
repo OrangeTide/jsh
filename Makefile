@@ -58,7 +58,7 @@ HDR = port.h
 VERSION := $(shell sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' $(SRC))
 
 DISTFILES = jsh.c port.h plat-posix.c plat-jos.c plat-skjegg.c plat-win32.c \
-            plat-dos.c Makefile README.md PORTING.md jsh.1 \
+            plat-dos.c Makefile README.md PORTING.md NEWS jsh.1 \
             test.sh test-win32.sh test-dos.sh
 DISTNAME  = jsh-$(VERSION)
 
@@ -79,6 +79,21 @@ test: test-posix
 version:
 	@echo $(VERSION)
 
+# Fail unless the tree is clean and tag v$(VERSION) names the current commit,
+# so the tag and the JSH_VERSION #define cannot drift apart at release time.
+release-check:
+	@v=$(VERSION); \
+	if ! git rev-parse --verify --quiet "refs/tags/v$$v" >/dev/null; then \
+	    echo "release-check: no tag v$$v (jsh.c says $$v)" >&2; exit 1; \
+	fi; \
+	if [ "$$(git rev-parse "v$$v^{commit}")" != "$$(git rev-parse HEAD)" ]; then \
+	    echo "release-check: tag v$$v is not at HEAD" >&2; exit 1; \
+	fi; \
+	if [ -n "$$(git status --porcelain)" ]; then \
+	    echo "release-check: working tree is dirty" >&2; exit 1; \
+	fi; \
+	echo "release-check: v$$v ok"
+
 dist: $(DISTFILES)
 	rm -rf $(DISTNAME)
 	mkdir $(DISTNAME)
@@ -98,4 +113,4 @@ clean:
 	rm -f $(OUT_posix) $(OUT_win32) $(OUT_jos) $(OUT_skjegg) $(OUT_dos) \
 	      $(DISTNAME).tar.gz
 
-.PHONY: all test version dist install uninstall clean
+.PHONY: all test version release-check dist install uninstall clean

@@ -1,0 +1,26 @@
+NEWS -- user-visible changes in jsh
+
+1.1.0 (2026-12-20)
+
+- Factored a platform seam. jsh.c names no operating system; it calls the
+  port_* functions in port.h and branches only on capability macros. A build
+  is jsh.c plus one plat-<name>.c.
+- Added ports: Win32 (mingw-w64, tested under wine), DOS (Open Watcom, tested
+  under dosbox), and JOS and skjegg (built in their own source trees).
+- Added the export built-in, which marks a variable for a child's environment.
+- Added # comments, from a # in command position to the end of the line.
+- Made kill an optional built-in. A platform sets PORT_HAVE_KILL only where it
+  can signal a child the shell started and has no external kill to use instead.
+  Otherwise kill is not a built-in and resolves as an ordinary external
+  command, so the POSIX build runs /bin/kill.
+- Corrected the feature description. jsh is a subset of the POSIX shell, not a
+  literal V7 sh: &&, ||, until and command substitution were already in V7, and
+  what jsh adds beyond V7 is functions, local, $(...) and $((...)).
+
+1.0.0
+
+- First release. A Bourne-style command interpreter for tiny systems, written
+  as a single recursive-descent parser in jsh.c. Covers the V7 control
+  structures, pipelines, here-documents, && and || lists, functions with local
+  variables, $(...) command substitution and $((...)) arithmetic. Omits
+  command-line globbing, job control, arrays and [[ ]].
