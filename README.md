@@ -77,9 +77,9 @@ script, redirect it on standard input as shown above.
 
 ## Built-in commands
 
-`cd`, `exit`, `break [n]`, `continue [n]`, `return [n]`, `local`, `kill`,
-`set`, `true`, `false`, and `:`. Everything else is an external program, found
-through `PATH`.
+`cd`, `exit`, `break [n]`, `continue [n]`, `return [n]`, `local`, `export`,
+`kill`, `set`, `true`, `false`, and `:`. Everything else is an external
+program, found through `PATH`.
 
 `set [--] [arg ...]` replaces the positional parameters; option flags (such as
 `set -e`) are not supported, and a bare `set` leaves the parameters unchanged.
@@ -93,24 +93,41 @@ it is unsupported.
 - Filename (pathname) globbing on the command line. The `*`, `?`, and `[...]`
   metacharacters are matched only in `case` patterns, not expanded against
   the filesystem.
-- The built-ins `export`, `eval`, `exec`, `.` (dot), and `test`/`[`.
+- The built-ins `eval`, `exec`, `.` (dot), and `test`/`[`.
 - Pipeline negation with a leading `!`. A `!` is an ordinary word character,
   so `[ a != b ]` works but `! cmd` runs a command named `!`.
 - Backquote `` `cmd` `` substitution. Use `$(cmd)` instead.
 - `[[ ]]` tests, arrays, `select`, process substitution `<(...)`, and tilde
   expansion.
 
-## Build variants
+## Porting
 
-The same `jsh.c` builds for two embedded targets besides the host:
+All shell logic is in `jsh.c`, which names no operating system; it reaches the
+system only through the small seam in `port.h`. A port is one `plat-<name>.c`
+file implementing that seam, built together with `jsh.c`:
 
-- `-DJOS` builds against the JOS user API and its extended C library.
-- `-DSKJEGG` builds as a guest under the skjegg sandbox runner.
+```
+cc -DPORT_HAVE_FORK -DPORT_HAS_RAW_TTY jsh.c plat-posix.c -o jsh
+```
 
-Both targets replace the fork-and-exec process model with a spawn-and-wait
-model and stub out terminal control, since their consoles are line-cooked by
-the host. Neither target builds in this tree, because each needs headers from
-its own source tree. The default `make` builds only the host POSIX binary.
+A handful of `-D` capability flags, documented at the top of `port.h`, tell
+`jsh.c` which shape the platform has. The main choice is the process model:
+with `PORT_HAVE_FORK` a command runs as a forked child that arranges its own
+descriptors and exec's; without it a command is launched with a single
+`port_spawn` call that is given the three descriptors the child should see, and
+the shell waits on a handle. `PORT_INHERIT_FDS`, `PORT_SERIAL`, and
+`PORT_HAS_RAW_TTY` refine the no-fork case.
+
+The tree ships five ports: `plat-posix.c` (the host, fork model), `plat-win32.c`
+(spawn model, cross-built with mingw-w64 and tested under wine), `plat-dos.c`
+(serial spawn model, built with Open Watcom and tested under dosbox),
+`plat-jos.c` (the JOS kernel), and `plat-skjegg.c` (a guest under the skjegg
+sandbox runner). The last two need headers from their own source trees and do
+not build here. The default `make` builds the host POSIX binary;
+`make test-win32` and `make test-dos` build and test the Win32 and DOS binaries.
+
+`PORTING.md` is the full porting guide: the seam, the capability model, the
+required C library subset, how to add a platform, and notes from each port.
 
 ## License
 

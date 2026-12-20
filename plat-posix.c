@@ -1,0 +1,229 @@
+/* plat-posix.c : the POSIX port of jsh (the reference seam) */
+
+/*
+ * Build: cc -std=c99 -D_POSIX_C_SOURCE=200809L \
+ *           -DPORT_HAVE_FORK -DPORT_HAS_RAW_TTY jsh.c plat-posix.c -o jsh
+ *
+ * The fork model: a command runs as a forked child that arranges its own
+ * descriptors and exec's. The console has a raw mode, so jsh runs its own line
+ * editor. PATH search and the non-exec /bin/sh fallback live in
+ * port_child_exec.
+ */
+
+#include "port.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <unistd.h>
+
+extern char **environ;
+
+#ifndef _PATH_BSHELL
+#define _PATH_BSHELL "/bin/sh"
+#endif
+
+/*************************************************************************
+ * Console
+ *************************************************************************/
+
+static int interactive;          /* standard input is a terminal */
+static struct termios saved_term; /* the cooked settings to restore */
+static struct termios raw_mode;   /* the raw settings for the editor */
+static int raw_active;            /* raw mode is currently in effect */
+
+void
+port_init(void)
+{
+    interactive = isatty(STDIN_FILENO);
+    if (!interactive)
+        return;
+    if (tcgetattr(STDIN_FILENO, &saved_term))
+        return;
+    raw_mode = saved_term;
+    raw_mode.c_lflag &= ~(ICANON | ECHO);  /* no canonical input, no echo */
+    raw_mode.c_cc[VMIN] = 1;
+    raw_mode.c_cc[VTIME] = 0;
+}
+
+int
+port_isatty(void)
+{
+    return interactive;
+}
+
+void
+port_term_raw(void)
+{
+    if (!interactive)
+        return;
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &raw_mode) == 0)
+        raw_active = 1;
+}
+
+void
+port_term_restore(void)
+{
+    if (!raw_active)
+        return;
+    { static const char cr = '\r';
+      ssize_t w = write(STDOUT_FILENO, &cr, 1); (void)w; }
+    tcsetattr(STDIN_FILENO, TCSANOW, &saved_term);
+    raw_active = 0;
+}
+
+/*************************************************************************
+ * Process identity, environment, working directory
+ *************************************************************************/
+
+int   port_getpid(void)                             { return (int)getpid(); }
+char *port_getenv(const char *name)                 { return getenv(name); }
+void  port_setenv(const char *name, const char *v)  { setenv(name, v, 1); }
+char **port_environ(void)                           { return environ; }
+int   port_chdir(const char *path)                  { return chdir(path); }
+
+/*************************************************************************
+ * Byte and descriptor primitives
+ *************************************************************************/
+
+long port_read(int fd, void *buf, long n)        { return read(fd, buf, (size_t)n); }
+long port_write(int fd, const void *buf, long n) { return write(fd, buf, (size_t)n); }
+int  port_close(int fd)                           { return close(fd); }
+int  port_pipe(int fd[2])                         { return pipe(fd); }
+int  port_dup(int fd)                             { return dup(fd); }
+int  port_dup2(int oldfd, int newfd)             { return dup2(oldfd, newfd); }
+
+int
+port_open_read(const char *path)
+{
+    return open(path, O_RDONLY, 0666);
+}
+
+int
+port_open_write(const char *path, int append)
+{
+    int flags = O_CREAT | O_WRONLY | (append ? O_APPEND : O_TRUNC);
+
+    return open(path, flags, 0666);
+}
+
+/*************************************************************************
+ * Wait-status decoding
+ *************************************************************************/
+
+int port_ws_exited(int ws)   { return WIFEXITED(ws); }
+int port_ws_code(int ws)     { return WEXITSTATUS(ws); }
+int port_ws_signaled(int ws) { return WIFSIGNALED(ws); }
+int port_ws_termsig(int ws)  { return WTERMSIG(ws); }
+
+/*************************************************************************
+ * Running a command (fork model)
+ *************************************************************************/
+
+port_handle
+port_fork(void)
+{
+    return (port_handle)fork();
+}
+
+void
+port_child_exit(int code)
+{
+    _exit(code);
+}
+
+int
+port_waitpid(port_handle pid, int *ws)
+{
+    return (int)waitpid((pid_t)pid, ws, 0);
+}
+
+/*
+ * padvance - write the next PATH entry joined to cmd into buf. Advances *pathp
+ * past the entry. Returns the length, or -1 if it would overflow.
+ */
+static int
+padvance(const char **pathp, const char *cmd, char *buf, int cap)
+{
+    int len, cmdlen;
+    const char *start = *pathp, *cur;
+
+    len = (int)strcspn(start, ":");
+    cur = start + len;
+    *pathp = *cur == ':' ? cur + 1 : NULL;
+
+    cmdlen = (int)strlen(cmd);
+    if (len + 1 + cmdlen >= cap) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    memcpy(buf, start, (size_t)len);
+    if (len && buf[len - 1] != '/')
+        buf[len++] = '/';
+    memcpy(buf + len, cmd, (size_t)cmdlen + 1);
+    return len + cmdlen;
+}
+
+/*
+ * tryexec - exec file directly, then, if it is not an executable image, retry
+ * it as a /bin/sh script. argv[-1] is the spare slot expand_args left for the
+ * prepended shell name. Returns only on failure.
+ */
+static void
+tryexec(const char *file, char **argv)
+{
+    execve(file, argv, environ);
+    if (errno == ENOEXEC) {
+        *argv-- = (char *)file;
+        *argv = (char *)_PATH_BSHELL;
+        execve(_PATH_BSHELL, argv, environ);
+    }
+}
+
+void
+port_child_exec(char **argv)
+{
+    char filename[PATH_MAX];
+    const char *path;
+
+    /* A name with a '/' is a path; do not search PATH for it. */
+    if (strchr(argv[0], '/')) {
+        tryexec(argv[0], argv);
+        return;
+    }
+    path = getenv("PATH");
+    if (!path)
+        path = "/bin:/usr/bin";
+    while (path && padvance(&path, argv[0], filename, (int)sizeof filename) >= 0)
+        tryexec(filename, argv);
+    if (!errno)
+        errno = ENOENT;
+}
+
+/*************************************************************************
+ * Background reaping and kill
+ *************************************************************************/
+
+int
+port_reap_nohang(int *ws, port_handle *who)
+{
+    pid_t p = waitpid(-1, ws, WNOHANG);
+
+    if (p > 0) {
+        *who = (port_handle)p;
+        return 1;
+    }
+    return 0;
+}
+
+int
+port_kill(port_handle h, int status)
+{
+    /* No job table here; leave kill to the system. Reported as unsupported. */
+    (void)h;
+    (void)status;
+    return -1;
+}

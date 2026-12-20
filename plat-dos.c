@@ -1,0 +1,204 @@
+/* plat-dos.c : the DOS port of jsh */
+
+/*
+ * Build with Open Watcom for 32-bit DOS (runs under dosbox with dos4gw.exe):
+ *   wcl386 -q -bcl=dos4g -DPORT_INHERIT_FDS -DPORT_SERIAL \
+ *          jsh.c plat-dos.c -fe=jsh.exe
+ *
+ * DOS runs one program at a time: spawnvp(P_WAIT, ...) starts a child and does
+ * not return until it exits, and there are no pipes. So this is the spawn model
+ * with PORT_INHERIT_FDS and PORT_SERIAL: a child inherits the shell's
+ * descriptors 0-2 (port_spawn rebinds them, spawns, restores), and jsh stages a
+ * pipeline and captures a $(...) through temporary files instead of pipes.
+ *
+ * Everything is in binary mode so DOS does no CR/LF translation and the bytes
+ * match a Unix build; the cooked reader still treats a stray CR as end of line,
+ * so a CRLF script redirected in with `jsh < script` is read correctly.
+ */
+
+#include "port.h"
+
+#include <direct.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <io.h>
+#include <process.h>
+#include <sys/stat.h>
+
+extern char **environ;
+
+/* The exit status of the one child spawnvp last ran. There is never more than
+ * one child at a time, so a single slot is enough. */
+static int dos_status;
+
+/*************************************************************************
+ * Console
+ *************************************************************************/
+
+void
+port_init(void)
+{
+    setmode(0, O_BINARY);
+    setmode(1, O_BINARY);
+    setmode(2, O_BINARY);
+}
+
+int  port_isatty(void)       { return isatty(0); }
+void port_term_raw(void)     { }
+void port_term_restore(void) { }
+
+/*************************************************************************
+ * Process identity, environment, working directory
+ *************************************************************************/
+
+int   port_getpid(void)                            { return getpid(); }
+char *port_getenv(const char *name)                { return getenv(name); }
+void  port_setenv(const char *name, const char *v) { setenv(name, v, 1); }
+char **port_environ(void)                          { return environ; }
+int   port_chdir(const char *path)                 { return chdir(path); }
+
+/*************************************************************************
+ * Byte and descriptor primitives
+ *************************************************************************/
+
+long port_read(int fd, void *buf, long n)        { return read(fd, buf, (unsigned)n); }
+long port_write(int fd, const void *buf, long n) { return write(fd, buf, (unsigned)n); }
+int  port_close(int fd)                           { return close(fd); }
+int  port_dup(int fd)                             { return dup(fd); }
+int  port_dup2(int oldfd, int newfd)             { return dup2(oldfd, newfd); }
+int  port_pipe(int fd[2])                         { (void)fd; return -1; } /* no pipes */
+
+int
+port_open_read(const char *path)
+{
+    return open(path, O_RDONLY | O_BINARY);
+}
+
+int
+port_open_write(const char *path, int append)
+{
+    int flags = O_WRONLY | O_CREAT | O_BINARY | (append ? 0 : O_TRUNC);
+    int fd = open(path, flags, S_IREAD | S_IWRITE);
+
+    /* O_APPEND on DOS is a C-runtime fiction (seek-to-end before each write)
+     * and does not survive into a spawned child that inherits the handle, so
+     * position the shared handle at end of file here instead. */
+    if (fd >= 0 && append)
+        lseek(fd, 0L, SEEK_END);
+    return fd;
+}
+
+/*************************************************************************
+ * Wait-status decoding (spawnvp returns the child's exit code directly)
+ *************************************************************************/
+
+int port_ws_exited(int ws)   { (void)ws; return 1; }
+int port_ws_code(int ws)     { return ws; }
+int port_ws_signaled(int ws) { (void)ws; return 0; }
+int port_ws_termsig(int ws)  { (void)ws; return 0; }
+
+/*************************************************************************
+ * Running a command (spawn model, synchronous, inherited fds)
+ *************************************************************************/
+
+/*
+ * Launch argv as a child that inherits the shell's descriptors 0-2. Bind each
+ * wanted fd onto the matching standard descriptor first, then spawn (which runs
+ * the child to completion, since DOS is single-tasking), then restore. spawnvp
+ * searches PATH but may not add an extension, so retry a bare name with ".exe".
+ */
+port_handle
+port_spawn(char **argv, const int fds[3])
+{
+    int save[3];
+    int k, rc;
+
+    for (k = 0; k < 3; k++)
+        save[k] = -1;
+    for (k = 0; k < 3; k++) {
+        if (fds[k] >= 0 && fds[k] != k) {
+            save[k] = dup(k);
+            dup2(fds[k], k);
+        }
+    }
+
+    rc = spawnvp(P_WAIT, argv[0], (const char **)argv);
+    if (rc == -1 && errno == ENOENT &&
+        !strchr(argv[0], '.') && !strchr(argv[0], '\\') &&
+        !strchr(argv[0], '/')) {
+        char withext[64];
+        char *saved0 = argv[0];
+        size_t len = strlen(argv[0]);
+
+        if (len + 4 < sizeof withext) {
+            memcpy(withext, argv[0], len);
+            memcpy(withext + len, ".exe", 5);
+            argv[0] = withext;
+            rc = spawnvp(P_WAIT, argv[0], (const char **)argv);
+            argv[0] = saved0;
+        }
+    }
+
+    for (k = 2; k >= 0; k--) {
+        if (save[k] >= 0) {
+            dup2(save[k], k);
+            close(save[k]);
+        }
+    }
+
+    if (rc == -1) {
+        write(STDOUT_FILENO, argv[0], (unsigned)strlen(argv[0]));
+        puts(": not found");
+        return 0;
+    }
+    dos_status = rc;
+    return 1;			/* the child has already run; a dummy handle */
+}
+
+/* The child ran during port_spawn; hand back its stored status. */
+int
+port_wait(port_handle h, int *ws)
+{
+    (void)h;
+    *ws = dos_status;
+    return 1;
+}
+
+int
+port_reap_nohang(int *ws, port_handle *who)
+{
+    (void)ws;
+    (void)who;
+    return 0;			/* no background on a serial platform */
+}
+
+int
+port_kill(port_handle h, int status)
+{
+    (void)h;			/* a child has already exited by the time we return */
+    (void)status;
+    return -1;
+}
+
+/*************************************************************************
+ * Temporary files for the serial pipeline and $(...) capture
+ *************************************************************************/
+
+/* A fresh 8.3 name in the current directory, which dosbox makes writable. */
+char *
+port_tmpname(char *buf, int cap)
+{
+    static unsigned seq;
+    int n;
+
+    n = sprintf(buf, "jsht%03u.tmp", seq++ % 1000u);
+    if (n <= 0 || n >= cap)
+        return NULL;
+    return buf;
+}
+
+int
+port_remove(const char *path)
+{
+    return remove(path);
+}

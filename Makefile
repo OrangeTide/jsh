@@ -1,28 +1,80 @@
-# Build jsh, the host POSIX shell. jsh.c also carries JOS and SKJEGG build
-# variants, selected with -DJOS or -DSKJEGG, but those need headers from their
-# respective trees and do not build here.
+# jsh is jsh.c plus one platform file (plat-<plat>.c) that implements the seam
+# in port.h. Each platform is described parametrically by four make variables:
+#
+#   CC_<plat>     the compiler (a cross-compiler for a foreign target)
+#   FLAGS_<plat>  the -D capability flags that match the plat file (see port.h)
+#   OUT_<plat>    the binary name
+#   TEST_<plat>   the test script, if the platform can be run here
+#
+# Then `make port-<plat>` builds it and `make test-<plat>` builds and tests it.
+# Adding a platform is adding plat-<plat>.c and a block of these variables, not
+# a new rule. Plain `make` builds the host (posix).
 
 CC      ?= cc
 CSTD    ?= -std=c99
 CFLAGS  ?= -O2 -Wall -Wextra
-CPPFLAGS ?= -D_POSIX_C_SOURCE=200809L
+
+# --- host POSIX: fork model, raw tty. Built and tested here. ---
+CC_posix     ?= $(CC)
+FLAGS_posix  ?= -D_POSIX_C_SOURCE=200809L -DPORT_HAVE_FORK -DPORT_HAS_RAW_TTY
+OUT_posix    ?= jsh
+TEST_posix   ?= test.sh
+
+# --- Win32: spawn model, inherited fds. Cross-built with mingw, run under wine. ---
+CC_win32     ?= x86_64-w64-mingw32-gcc
+FLAGS_win32  ?= -DPORT_INHERIT_FDS
+OUT_win32    ?= jsh.exe
+TEST_win32   ?= test-win32.sh
+
+# --- JOS: spawn model, inherited fds, freestanding libc. Builds in the JOS tree only. ---
+CC_jos       ?= cc
+FLAGS_jos    ?= -DPORT_INHERIT_FDS -DPORT_NEED_JSHMAIN -DPORT_LIBC_FREESTANDING
+OUT_jos      ?= jsh-jos
+
+# --- DOS: spawn model, inherited fds, serial. Open Watcom, run under dosbox.
+#     Needs owcc on PATH and WATCOM pointing at the install; the test also wants
+#     $(WATCOM)/binw on PATH (the real-mode stub wstub.exe and dos4gw.exe). ---
+WATCOM       ?= $(HOME)/owc
+CC_dos       ?= owcc
+FLAGS_dos    ?= -b dos4g -I$(WATCOM)/h -Wl,"op stub=$(WATCOM)/binw/wstub.exe" \
+                -DPORT_INHERIT_FDS -DPORT_SERIAL
+OUT_dos      ?= jsh-dos.exe
+TEST_dos     ?= test-dos.sh
+
+# --- skjegg: spawn model, explicit fd map. Builds in the skjegg tree only. ---
+CC_skjegg    ?= cc
+FLAGS_skjegg ?=
+OUT_skjegg   ?= jsh-skjegg
 
 PREFIX  ?= /usr/local
 BINDIR  ?= $(PREFIX)/bin
 MANDIR  ?= $(PREFIX)/share/man/man1
 
-PROG    = jsh
-SRC     = jsh.c
+SRC = jsh.c
+HDR = port.h
 
 # Pull the version straight out of the source, so the @version line in jsh.c
 # is the one place it is defined.
 VERSION := $(shell sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' $(SRC))
 
-DISTFILES = jsh.c Makefile README.md jsh.1 test.sh
+DISTFILES = jsh.c port.h plat-posix.c plat-jos.c plat-skjegg.c plat-win32.c \
+            plat-dos.c Makefile README.md PORTING.md jsh.1 \
+            test.sh test-win32.sh test-dos.sh
 DISTNAME  = jsh-$(VERSION)
 
-$(PROG): $(SRC)
-	$(CC) $(CSTD) $(CPPFLAGS) $(CFLAGS) -o $@ $(SRC)
+all: port-posix
+
+# Build any platform. $(CC_$*) and friends resolve the stem (posix, win32, ...)
+# to that platform's variables.
+port-%: $(SRC) plat-%.c $(HDR)
+	$(CC_$*) $(CSTD) $(FLAGS_$*) $(CFLAGS) -o $(OUT_$*) $(SRC) plat-$*.c
+
+# Build and test any platform that has a test script.
+test-%: port-%
+	./$(TEST_$*)
+
+# Convenience aliases for the host.
+test: test-posix
 
 version:
 	@echo $(VERSION)
@@ -34,18 +86,16 @@ dist: $(DISTFILES)
 	tar czf $(DISTNAME).tar.gz $(DISTNAME)
 	rm -rf $(DISTNAME)
 
-test: $(PROG)
-	./test.sh
-
-install: $(PROG)
+install: port-posix
 	mkdir -p $(DESTDIR)$(BINDIR) $(DESTDIR)$(MANDIR)
-	cp $(PROG) $(DESTDIR)$(BINDIR)/$(PROG)
+	cp $(OUT_posix) $(DESTDIR)$(BINDIR)/$(OUT_posix)
 	cp jsh.1 $(DESTDIR)$(MANDIR)/jsh.1
 
 uninstall:
-	rm -f $(DESTDIR)$(BINDIR)/$(PROG) $(DESTDIR)$(MANDIR)/jsh.1
+	rm -f $(DESTDIR)$(BINDIR)/$(OUT_posix) $(DESTDIR)$(MANDIR)/jsh.1
 
 clean:
-	rm -f $(PROG) $(DISTNAME).tar.gz
+	rm -f $(OUT_posix) $(OUT_win32) $(OUT_jos) $(OUT_skjegg) $(OUT_dos) \
+	      $(DISTNAME).tar.gz
 
-.PHONY: version dist test install uninstall clean
+.PHONY: all test version dist install uninstall clean

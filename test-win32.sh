@@ -1,0 +1,74 @@
+#!/bin/sh
+# Smoke-test the Win32 build (jsh.exe) under wine. The shell needs external
+# programs to spawn, which Windows does not provide here, so this builds a tiny
+# multi-call tool (echo, cat, upper, penv) with mingw and puts it on the path
+# wine hands the shell. It checks the spawn seam end to end: process creation,
+# fd inheritance, pipes, redirects, command substitution and env inheritance.
+#
+# Requires mingw-w64 and wine. `make test-win32` builds and runs this; invoked
+# on its own, it builds jsh.exe via make if it is missing.
+
+set -e
+WINCC=${WINCC:-x86_64-w64-mingw32-gcc}
+
+command -v "$WINCC" >/dev/null 2>&1 || { echo "skip: $WINCC not found"; exit 0; }
+command -v wine     >/dev/null 2>&1 || { echo "skip: wine not found"; exit 0; }
+
+[ -f jsh.exe ] || make port-win32
+
+bin=$(mktemp -d)
+trap 'rm -rf "$bin" wt.txt ap.txt' EXIT
+
+# The test toolset: one binary dispatching on its own name.
+cat > "$bin/wintool.c" <<'EOF'
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <io.h>
+#include <fcntl.h>
+static const char *applet(const char *a){const char *b=a,*p;for(p=a;*p;p++)if(*p=='\\'||*p=='/')b=p+1;return b;}
+int main(int argc,char **argv){
+    const char *n=applet(argv[0]); int i,c;
+    _setmode(0,_O_BINARY); _setmode(1,_O_BINARY);
+    if(!strncmp(n,"echo",4)){for(i=1;i<argc;i++){if(i>1)fputc(' ',stdout);fputs(argv[i],stdout);}fputc('\n',stdout);return 0;}
+    if(!strncmp(n,"cat",3)){while((c=getchar())!=EOF)putchar(c);return 0;}
+    if(!strncmp(n,"upper",5)){while((c=getchar())!=EOF)putchar(c>='a'&&c<='z'?c-'a'+'A':c);return 0;}
+    if(!strncmp(n,"penv",4)){const char *v=argc>1?getenv(argv[1]):0;fputs(v?v:"",stdout);fputc('\n',stdout);return 0;}
+    fprintf(stderr,"wintool: unknown applet %s\n",n);return 2;
+}
+EOF
+"$WINCC" -std=c99 -O2 -o "$bin/wintool.exe" "$bin/wintool.c"
+for a in echo cat upper penv; do cp "$bin/wintool.exe" "$bin/$a.exe"; done
+
+export WINEDEBUG=-all WINEPATH="$bin"
+pass=0; fail=0
+chk() {
+    got=$(printf '%s\n' "$2" | wine jsh.exe 2>/dev/null)
+    if [ "$got" = "$3" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        printf 'FAIL: %s\n  input:    %s\n  expected: %s\n  got:      %s\n' \
+            "$1" "$2" "$3" "$got"
+    fi
+}
+
+chk 'simple'       'echo hello world'                                   'hello world'
+chk 'pipe'         'echo hi | upper'                                    'HI'
+chk 'redir out/in' 'echo written > wt.txt; cat < wt.txt'                'written'
+chk 'append'       'echo one > ap.txt; echo two >> ap.txt; cat < ap.txt' 'one
+two'
+chk 'cmdsub'       'echo [$(echo nested)]'                              '[nested]'
+chk 'cmdsub pipe'  'echo $(echo hi | upper)'                            'HI'
+chk 'env inherit'  'export X=1; penv X'                                 '1'
+chk 'unexported'   'Y=2; penv Y'                                        ''
+chk 'for loop'     'for i in a b c; do echo $i; done'                   'a
+b
+c'
+chk 'and/or'       'false || echo ok; true && echo yep'                 'ok
+yep'
+chk 'status'       ': ; echo $?'                                        '0'
+chk 'comment'      'echo done # x'                                      'done'
+
+printf '\n%d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

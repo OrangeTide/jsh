@@ -96,6 +96,18 @@ check 'set bare keeps'  'set a b; set; echo $#'             '2'
 check 'set in function' 'f() { set p q r; echo $#; }; set a b; f; echo $#' '3
 2'
 
+# Comments (# to end of line) in command position
+check 'comment trailing' 'echo hi # a comment'               'hi'
+check 'comment whole'    '# nothing here
+echo after'                                                  'after'
+check 'hash in word'     'echo a#b'                           'a#b'
+
+# export builtin: exported variables reach a child process
+check 'export var'       "export X=1; sh -c 'echo \$X'"       '1'
+check 'export then set'  "export X=1; X=2; sh -c 'echo \$X'"  '2'
+check 'export existing'  "v=hi; export v; sh -c 'echo \$v'"   'hi'
+check 'unexported hidden' "Y=2; sh -c 'echo [\$Y]'"           '[]'
+
 # --version prints "jsh <version>" from the @version line and exits
 want="jsh $(sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' jsh.c)"
 got=$("$jsh" --version)
