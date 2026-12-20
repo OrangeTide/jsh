@@ -13,19 +13,23 @@
  * fds to the requested ones, spawns, and restores. The kernel console is
  * cooked, so there is no raw tty; the cooked reader in jsh.c is used.
  *
- * This file is a translation of the JOS paths that lived in jsh.c before the
- * seam existed. It cannot be compiled in the host tree (it needs u.h/clib.h
- * from the JOS tree), so it has not been built here.
+ * This file began as a translation of the JOS paths that lived in jsh.c before
+ * the seam existed. It is built only in the JOS tree, which has the u.h/clib.h
+ * it needs. Three places where the blind translation assumed a POSIX libc have
+ * been matched to the real JOS API: there is no dup2 (emulated below with the
+ * close-then-dup trick), and there is no process environment (getenv, setenv
+ * and environ are stubs; the shell keeps variables in its own frames).
  */
 
 #include "port.h"
 
-/* The JOS kernel/user API that the lifecycle calls below rest on (u.h/clib.h):
+/* The JOS kernel/user API that the calls below rest on (u.h/clib.h):
  *   spawn(path, argv)   start a program image, return a pid (<0 on failure)
  *   await(buf, n)       reap any child; the exit string is empty on success
  *   reap()              reap a finished child without blocking, return its pid
- *   create/open/close/read/write/dup/dup2/seek/remove/pipe/chdir/getpid
+ *   create/open/close/read/write/dup/seek/remove/pipe/chdir/getpid
  * OWRITE, OREAD and the SEEK_END whence (2) come from u.h as well.
+ * JOS has dup but not dup2, and no getenv/setenv/environ.
  */
 
 /*************************************************************************
@@ -41,22 +45,54 @@ void port_term_restore(void) { }
  * Process identity, environment, working directory
  *************************************************************************/
 
-int   port_getpid(void)                            { return getpid(); }
-char *port_getenv(const char *name)                { return getenv(name); }
-void  port_setenv(const char *name, const char *v) { setenv(name, v, 1); }
-char **port_environ(void)                          { extern char **environ; return environ; }
-int   port_chdir(const char *path)                 { return chdir(path); }
+int   port_getpid(void)            { return getpid(); }
+int   port_chdir(const char *path) { return chdir(path); }
+
+/*
+ * JOS has no process environment: spawn passes only argv, and the kernel
+ * resolves a bare command name against /bin, so there is no PATH to read and
+ * nothing for a child to inherit. The shell keeps its own variables in its
+ * frames (set_var/get_var); export is therefore a no-op here. getenv always
+ * misses, setenv drops the value, and the environment lists as empty.
+ */
+char *port_getenv(const char *name)                  { (void)name; return nil; }
+void  port_setenv(const char *name, const char *v)   { (void)name; (void)v; }
+char **port_environ(void)                            { static char *empty[1] = { nil }; return empty; }
 
 /*************************************************************************
  * Byte and descriptor primitives
  *************************************************************************/
 
-long port_read(int fd, void *buf, long n)        { return read(fd, buf, (int)n); }
-long port_write(int fd, const void *buf, long n) { return write(fd, buf, (int)n); }
+long port_read(int fd, void *buf, long n)        { return read(fd, buf, n); }
+long port_write(int fd, const void *buf, long n) { return write(fd, buf, n); }
 int  port_close(int fd)                           { return close(fd); }
 int  port_pipe(int fd[2])                         { return pipe(fd); }
 int  port_dup(int fd)                             { return dup(fd); }
-int  port_dup2(int oldfd, int newfd)             { return dup2(oldfd, newfd); }
+
+/*
+ * JOS has dup but no dup2. Emulate it with the close-then-dup trick: dup
+ * returns the lowest free descriptor, so closing newfd first makes newfd that
+ * descriptor and the fresh dup lands on it. This holds because the shell keeps
+ * 0, 1 and 2 open and only ever rebinds one of those standard slots, so after
+ * closing the target no lower descriptor is free. oldfd stays open, as dup2
+ * leaves it. Returns newfd on success, or <0 if the dup failed.
+ */
+int
+port_dup2(int oldfd, int newfd)
+{
+    int r;
+
+    if (oldfd == newfd)
+        return newfd;
+    close(newfd);
+    r = dup(oldfd);
+    if (r >= 0 && r != newfd) {
+        /* A lower slot was unexpectedly free; keep the dup2 contract. */
+        close(r);
+        return -1;
+    }
+    return r;
+}
 
 int
 port_open_read(const char *path)
@@ -115,19 +151,19 @@ port_spawn(char **argv, const int fds[3])
         save[k] = -1;
         if (fds[k] >= 0 && fds[k] != k) {
             save[k] = dup(k);
-            dup2(fds[k], k);
+            port_dup2(fds[k], k);
         }
     }
 
     pid = spawn(argv[0], argv);
     if (pid < 0) {
-        write(STDOUT_FILENO, argv[0], (int)strlen(argv[0]));
+        write(STDOUT_FILENO, argv[0], (long)strlen(argv[0]));
         puts(": not found");
     }
 
     for (k = 2; k >= 0; k--) {
         if (save[k] >= 0) {
-            dup2(save[k], k);
+            port_dup2(save[k], k);
             close(save[k]);
         }
     }
