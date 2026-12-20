@@ -10,13 +10,14 @@ jsh \- Jon's shell, a small Bourne-style command interpreter
 .SH DESCRIPTION
 .B jsh
 reads commands from standard input and runs them. It covers a subset of the
-POSIX shell, roughly the Unix V7
-.B sh
-feature set plus
-.BR && ,
-.BR || ,
-command substitution, and arithmetic expansion. The parser is a hand-written
-recursive descent over a single source file.
+POSIX shell. Beyond the Version 7 Bourne
+.BR sh ,
+it adds shell functions with \fBlocal\fR variables, arithmetic expansion
+\fB$(( ))\fR, and the \fB$( )\fR command substitution syntax (not V7
+backticks); it keeps the V7 control structures, \fB&&\fR / \fB||\fR lists,
+\fBuntil\fR, pipelines, and here-documents, and omits command-line globbing,
+\fB[[ ]]\fR, arrays, and job control. The parser is a hand-written recursive
+descent in \fBjsh.c\fR, with a thin platform file supplying the OS specifics.
 .PP
 At an interactive terminal the shell prints the prompt
 .RB \(lq "$ " \(rq

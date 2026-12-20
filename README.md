@@ -1,10 +1,15 @@
 # jsh, Jon's Shell
 
-A small Bourne-style command interpreter for tiny systems. jsh covers a
-subset of the POSIX shell, roughly the Unix V7 `sh` feature set plus `&&`,
-`||`, command substitution, and arithmetic expansion. It is a single
-hand-written file with a recursive-descent parser and no external
-dependencies beyond a C99 compiler and a POSIX C library.
+A small Bourne-style command interpreter for tiny systems. jsh implements a
+subset of the POSIX shell. Compared with the original V7 Bourne shell it adds
+shell functions with `local` variables, arithmetic expansion `$((...))`, and
+the `$(...)` command-substitution syntax, while keeping the V7 control
+structures (`if`, `case`, `for`, `while`, `until`), `&&`/`||` lists, pipelines,
+and here-documents; it leaves out command-line globbing, backtick substitution,
+`[[ ]]`, arrays, and job control. The shell is one hand-written file, `jsh.c`,
+a recursive-descent parser with no dependencies beyond a C99 compiler and a
+standard C library; a thin platform file (see Porting below) supplies the OS
+specifics.
 
 ## Build
 

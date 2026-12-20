@@ -1,13 +1,10 @@
 # Porting jsh
 
-jsh is written to move between operating systems that are nowhere near POSIX.
-All of the shell lives in `jsh.c`, which names no operating system. Everything
-that touches the system goes through a small seam declared in `port.h`. A port
-is one file, `plat-<plat>.c`, that implements the seam, plus a short block of
-build variables. This document describes the seam, the handful of shapes a
-platform can have, the C library subset a platform must supply, and how to add
-a new port. The notes at the end record what each porting effort has taught us;
-keep them current as new ones land.
+jsh runs on operating systems that are far from POSIX. All of the shell lives
+in `jsh.c`, which names no operating system; everything that touches the system
+goes through a small seam declared in `port.h`. A port is one file,
+`plat-<plat>.c`, that implements the seam, plus a short block of build
+variables. The notes at the end record what each port taught us.
 
 ## How a build is put together
 
@@ -138,13 +135,13 @@ and the `set` parameter array.
 
 Kept current as ports are built.
 
-### POSIX (`plat-posix.c`) — built and tested here
+### POSIX (`plat-posix.c`) -- built and tested here
 
 The reference port. Fork model, raw-tty line editor, PATH search and the
 `/bin/sh` fallback in `port_child_exec`. `make` and `make test` build and run
 it; it is the only target exercised by the main test suite.
 
-### Win32 (`plat-win32.c`) — cross-built and tested under wine
+### Win32 (`plat-win32.c`) -- cross-built and tested under wine
 
 Spawn model with `PORT_INHERIT_FDS`, built with mingw-w64 and run under wine by
 `make test-win32`. Lessons:
@@ -168,7 +165,7 @@ Spawn model with `PORT_INHERIT_FDS`, built with mingw-w64 and run under wine by
   `test-win32.sh` builds a tiny multi-call tool (`echo`, `cat`, `upper`,
   `penv`) with mingw and puts it on the path wine hands the shell.
 
-### JOS (`plat-jos.c`) and skjegg (`plat-skjegg.c`) — not built here
+### JOS (`plat-jos.c`) and skjegg (`plat-skjegg.c`) -- not built here
 
 Faithful translations of the JOS and skjegg paths that predate the seam. Each
 needs headers from its own source tree, so neither compiles in this repository
@@ -178,7 +175,7 @@ cooked. Known soft spots to check when first built in their trees: the
 `export` builtin now calls `port_getenv`/`port_setenv`/`port_environ`, which
 those libraries may not provide and a porter may need to stub.
 
-### DOS (`plat-dos.c`) — built with Open Watcom, tested under dosbox
+### DOS (`plat-dos.c`) -- built with Open Watcom, tested under dosbox
 
 Spawn model with `PORT_INHERIT_FDS` and `PORT_SERIAL`, built with Open Watcom
 (`owcc -b dos4g`) and run under dosbox by `make test-dos`. DOS runs one program
