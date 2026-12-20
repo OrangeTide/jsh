@@ -172,14 +172,6 @@ port_reap_nohang(int *ws, port_handle *who)
     return 0;			/* no background on a serial platform */
 }
 
-int
-port_kill(port_handle h, int status)
-{
-    (void)h;			/* a child has already exited by the time we return */
-    (void)status;
-    return -1;
-}
-
 /*************************************************************************
  * Temporary files for the serial pipeline and $(...) capture
  *************************************************************************/

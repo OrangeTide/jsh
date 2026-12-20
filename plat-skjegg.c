@@ -277,9 +277,11 @@ port_reap_nohang(int *ws, port_handle *who)
     return 0;
 }
 
+#ifdef PORT_HAVE_KILL
 int
 port_kill(port_handle h, int status)
 {
     skj_kill((unsigned)h, (unsigned)status);
     return 0;
 }
+#endif

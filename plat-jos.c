@@ -171,12 +171,3 @@ port_reap_nohang(int *ws, port_handle *who)
     }
     return 0;
 }
-
-/* No kill on JOS. */
-int
-port_kill(port_handle h, int status)
-{
-    (void)h;
-    (void)status;
-    return -1;
-}

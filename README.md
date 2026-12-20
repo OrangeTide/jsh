@@ -83,14 +83,16 @@ script, redirect it on standard input as shown above.
 ## Built-in commands
 
 `cd`, `exit`, `break [n]`, `continue [n]`, `return [n]`, `local`, `export`,
-`kill`, `set`, `true`, `false`, and `:`. Everything else is an external
-program, found through `PATH`.
+`set`, `true`, `false`, and `:`. Everything else is an external program, found
+through `PATH`.
 
 `set [--] [arg ...]` replaces the positional parameters; option flags (such as
 `set -e`) are not supported, and a bare `set` leaves the parameters unchanged.
-`true`, `false`, and `:` only set the exit status. `kill` acts on a spawn
-handle and is only meaningful in the SKJEGG build; the POSIX build reports that
-it is unsupported.
+`true`, `false`, and `:` only set the exit status.
+
+A platform that can signal a child the shell started, and has no external kill
+to use instead, adds a `kill` built-in by setting `PORT_HAVE_KILL`. The POSIX
+build leaves it unset, so `kill` there runs the system `/bin/kill`.
 
 ## Not yet implemented
 

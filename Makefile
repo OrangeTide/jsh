@@ -43,7 +43,7 @@ TEST_dos     ?= test-dos.sh
 
 # --- skjegg: spawn model, explicit fd map. Builds in the skjegg tree only. ---
 CC_skjegg    ?= cc
-FLAGS_skjegg ?=
+FLAGS_skjegg ?= -DPORT_HAVE_KILL
 OUT_skjegg   ?= jsh-skjegg
 
 PREFIX  ?= /usr/local

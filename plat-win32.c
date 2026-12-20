@@ -173,14 +173,3 @@ port_reap_nohang(int *ws, port_handle *who)
     (void)who;
     return 0;
 }
-
-int
-port_kill(port_handle h, int status)
-{
-    HANDLE proc = (HANDLE)(intptr_t)h;
-
-    if (!TerminateProcess(proc, (UINT)status))
-        return -1;
-    CloseHandle(proc);
-    return 0;
-}

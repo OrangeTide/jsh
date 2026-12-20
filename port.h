@@ -35,6 +35,18 @@
  *                     does not echo, which suits a host-cooked console or a
  *                     pipe.
  *
+ *   PORT_HAVE_KILL    The platform has a working port_kill, so jsh exposes a
+ *                     `kill` built-in that acts on a child the shell started.
+ *                     Set it only where the built-in does something real and
+ *                     the platform has no external kill to fall back on (the
+ *                     skjegg guest, for one). Leave it unset where a child
+ *                     cannot be signalled, or where a real kill program is on
+ *                     PATH: then `kill` is not a built-in and resolves as an
+ *                     ordinary external command. This switch is only for a
+ *                     built-in that can work as a separate program; the
+ *                     control-flow and state built-ins (cd, export, set and
+ *                     the rest) are always present.
+ *
  *   PORT_LIBC_FREESTANDING  The platform's C library is not reached through the
  *                     usual <stdio.h> family. port.h then leaves the standard
  *                     includes to the plat file (see below). Most ports do not
@@ -206,9 +218,12 @@ void port_cmdsub_out(int fd);
  * that does not track background children. */
 int port_reap_nohang(int *ws, port_handle *who);
 
+#ifdef PORT_HAVE_KILL
 /* Terminate a child the shell started. Returns 0 on success, <0 if the
- * platform cannot (errno or a message is the plat file's choice). */
+ * platform cannot (errno or a message is the plat file's choice). Needed only
+ * when PORT_HAVE_KILL is set; see the capability notes above. */
 int port_kill(port_handle h, int status);
+#endif
 
 /*
  * Temporary files, used only by a PORT_SERIAL platform, which has no pipe and

@@ -127,8 +127,9 @@
  * [x] variables, both global and local (the `local` built-in declares names in
  *     the current function frame)
  * [ ] remaining built-ins: eval, exec, dot (.), test/[
- *     (break, continue, return, local, export, kill, set, true, false and :
- *     are done)
+ *     (break, continue, return, local, export, set, true, false and : are
+ *     done; kill is a built-in only where the platform defines PORT_HAVE_KILL,
+ *     otherwise it resolves as an external command)
  *
  * References
  * ----------
@@ -321,7 +322,9 @@ enum builtin {
     B_RETURN,
     B_LOCAL,
     B_EXPORT,
+#ifdef PORT_HAVE_KILL
     B_KILL,
+#endif
     B_SET,
     B_TRUE,
     B_FALSE,
@@ -402,7 +405,11 @@ static const char * const builtin_list[] = {
     [B_EXIT] = "exit", [B_CD] = "cd",
     [B_BREAK] = "break", [B_CONTINUE] = "continue",
     [B_RETURN] = "return", [B_LOCAL] = "local",
-    [B_EXPORT] = "export", [B_KILL] = "kill", [B_SET] = "set",
+    [B_EXPORT] = "export",
+#ifdef PORT_HAVE_KILL
+    [B_KILL] = "kill",
+#endif
+    [B_SET] = "set",
     [B_TRUE] = "true", [B_FALSE] = "false", [B_COLON] = ":",
 /* Not yet implemented:
  * [B_DOT] = ".",
@@ -2641,6 +2648,7 @@ try_builtin(char *argv[])
             last_status = 0;
         }
         break;
+#ifdef PORT_HAVE_KILL
     case B_KILL: /* kill HANDLE [status]: terminate a child the shell spawned */
         if (argv[1]) {
             int status = argv[2] ? atoi(argv[2]) : 1;
@@ -2656,6 +2664,7 @@ try_builtin(char *argv[])
             last_status = 1;
         }
         break;
+#endif
     case B_EXPORT: /* export NAME[=value] ...: mark vars for the environment */
         if (argv[1] == NULL) {
             char **env = port_environ();

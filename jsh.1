@@ -201,8 +201,14 @@ Return from the current function with status
 Declare variables in the current function's frame.
 .TP
 .B kill
-Terminate a spawned child by its handle. This is meaningful only in the
-SKJEGG build; the POSIX build reports that it is unsupported.
+Terminate a child the shell started, by its handle. This is a built-in only on
+a platform built with
+.B PORT_HAVE_KILL
+set, such as the skjegg guest. On a platform without that flag, including the
+POSIX build,
+.B kill
+is not a built-in and resolves as an external command such as
+.IR /bin/kill .
 .TP
 .BI "set " "[\-\-] [arg ...]"
 Replace the positional parameters with the arguments. A leading

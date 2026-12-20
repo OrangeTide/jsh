@@ -218,12 +218,3 @@ port_reap_nohang(int *ws, port_handle *who)
     }
     return 0;
 }
-
-int
-port_kill(port_handle h, int status)
-{
-    /* No job table here; leave kill to the system. Reported as unsupported. */
-    (void)h;
-    (void)status;
-    return -1;
-}

@@ -59,6 +59,7 @@ the top of `port.h`; in brief:
 | `PORT_HAS_RAW_TTY` | the console can be put in raw mode; jsh runs its own line editor and echoes, rather than read cooked input |
 | `PORT_LIBC_FREESTANDING` | the C library is not reached through the usual `<stdio.h>` family; `port.h` includes the platform's own headers instead |
 | `PORT_NEED_JSHMAIN` | the loader calls `jshmain`, not `main` |
+| `PORT_HAVE_KILL` | the platform has a working `port_kill`, so jsh builds a `kill` built-in; without it `kill` is not a built-in and resolves as an external command |
 
 One derived macro, `PORT_SELF_FD_REBIND`, is set automatically when the shell
 can rebind its own fd and have a child see it (fork, or `PORT_INHERIT_FDS`). It
@@ -88,7 +89,8 @@ in-process builtin unredirected.
   non-exec shell fallback live here), `port_child_exit`, `port_waitpid`.
 - **Process (spawn model)**: `port_spawn`, `port_wait`, and, when
   `PORT_SELF_FD_REBIND` is unset, `port_cmdsub_out`.
-- **Both**: `port_reap_nohang` (background reap, may be a no-op), `port_kill`.
+- **Both**: `port_reap_nohang` (background reap, may be a no-op), and
+  `port_kill` only when the platform sets `PORT_HAVE_KILL` (see below).
 
 A plat file defines only the functions its model uses. The spawn-model files
 need not define `port_fork`/`port_child_*`/`port_waitpid`, and a self-rebind
@@ -139,7 +141,9 @@ Kept current as ports are built.
 
 The reference port. Fork model, raw-tty line editor, PATH search and the
 `/bin/sh` fallback in `port_child_exec`. `make` and `make test` build and run
-it; it is the only target exercised by the main test suite.
+it; it is the only target exercised by the main test suite. It leaves
+`PORT_HAVE_KILL` unset, so `kill` runs the system `/bin/kill` rather than a
+built-in.
 
 ### Win32 (`plat-win32.c`) -- cross-built and tested under wine
 
@@ -173,7 +177,9 @@ and neither has been run since the refactor. JOS is spawn + inherited fds +
 freestanding libc; skjegg is spawn + explicit fd map. Both leave the console
 cooked. Known soft spots to check when first built in their trees: the
 `export` builtin now calls `port_getenv`/`port_setenv`/`port_environ`, which
-those libraries may not provide and a porter may need to stub.
+those libraries may not provide and a porter may need to stub. skjegg sets
+`PORT_HAVE_KILL` because `skj_kill` can signal a spawn handle and the guest has
+no external kill; JOS leaves it unset and `kill` is not a built-in there.
 
 ### DOS (`plat-dos.c`) -- built with Open Watcom, tested under dosbox
 
