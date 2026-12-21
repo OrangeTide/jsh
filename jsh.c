@@ -334,6 +334,7 @@ enum builtin {
     B_COMMAND,
     B_GETOPTS,
     B_SHIFT,
+    B_READ,
 #ifdef PORT_HAVE_KILL
     B_KILL,
 #endif
@@ -431,6 +432,7 @@ static const char * const builtin_list[] = {
     [B_COMMAND] = "command",
     [B_GETOPTS] = "getopts",
     [B_SHIFT] = "shift",
+    [B_READ] = "read",
 #ifdef PORT_HAVE_KILL
     [B_KILL] = "kill",
 #endif
@@ -3579,6 +3581,55 @@ try_builtin(char *argv[])
         break;
     case B_GETOPTS: /* getopts optstring name [arg ...]: parse one option */
         last_status = sh_getopts(argv);
+        break;
+    case B_READ: /* read NAME ...: a line from stdin, split by whitespace */
+        {
+            char rbuf[MAXLINE];
+            char *p;
+            int rn = 0, e = 0, vi;
+            char c;
+
+            if (argv[1] == NULL) {
+                fprintf(stderr, "usage: read name ...\n");
+                last_status = 2;
+                break;
+            }
+            for (;;) {			/* one line, newline dropped */
+                e = (int)port_read(STDIN_FILENO, &c, 1);
+                if (e <= 0 || c == '\n')
+                    break;
+                if (rn < (int)sizeof rbuf - 1)
+                    rbuf[rn++] = c;
+            }
+            rbuf[rn] = '\0';
+            if (e <= 0 && rn == 0) {	/* end of input, nothing read */
+                last_status = 1;
+                break;
+            }
+            /* Split among the names; the last name takes the remainder, with
+             * surrounding whitespace trimmed. Short of names, the rest get "". */
+            p = rbuf;
+            for (vi = 1; argv[vi] != NULL; vi++) {
+                char *start, *end;
+
+                while (*p == ' ' || *p == '\t')
+                    p++;
+                start = p;
+                if (argv[vi + 1] == NULL) {	/* last name: the remainder */
+                    end = start + strlen(start);
+                    while (end > start && (end[-1] == ' ' || end[-1] == '\t'))
+                        end--;
+                    *end = '\0';
+                } else {
+                    while (*p && *p != ' ' && *p != '\t')
+                        p++;
+                    if (*p)
+                        *p++ = '\0';
+                }
+                set_var(argv[vi], start);
+            }
+            last_status = 0;
+        }
         break;
     case B_SHIFT: /* shift [n]: drop the first n positional parameters */
         {
