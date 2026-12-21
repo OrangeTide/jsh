@@ -56,6 +56,7 @@ char *port_getenv(const char *name)                { return getenv(name); }
 void  port_setenv(const char *name, const char *v) { _putenv_s(name, v); }
 char **port_environ(void)                          { return _environ; }
 int   port_chdir(const char *path)                 { return _chdir(path); }
+char *port_getcwd(char *buf, int cap)              { return _getcwd(buf, cap); }
 
 /*************************************************************************
  * Byte and descriptor primitives

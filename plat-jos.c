@@ -47,6 +47,9 @@ void port_term_restore(void) { }
 
 int   port_getpid(void)            { return getpid(); }
 int   port_chdir(const char *path) { return chdir(path); }
+/* JOS exposes chdir but no getcwd, so the shell cannot report where it is; pwd
+ * says so rather than guess. A getcwd kernel call would fill this in. */
+char *port_getcwd(char *buf, int cap) { (void)buf; (void)cap; return nil; }
 
 /*
  * JOS has no process environment: spawn passes only argv, and the kernel

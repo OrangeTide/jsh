@@ -318,6 +318,7 @@ struct node {
 enum builtin {
     B_EXIT,
     B_CD,
+    B_PWD,
     B_BREAK,
     B_CONTINUE,
     B_RETURN,
@@ -405,7 +406,7 @@ static char crlf[3] = "\r\n";	/* the raw reader ends a line with CR LF */
 #endif
 static const char * const prompt = "$ "; /* TODO: make this run-time configurable */
 static const char * const builtin_list[] = {
-    [B_EXIT] = "exit", [B_CD] = "cd",
+    [B_EXIT] = "exit", [B_CD] = "cd", [B_PWD] = "pwd",
     [B_BREAK] = "break", [B_CONTINUE] = "continue",
     [B_RETURN] = "return", [B_LOCAL] = "local",
     [B_EXPORT] = "export",
@@ -2744,6 +2745,18 @@ try_builtin(char *argv[])
             }
         } else {
             puts("usage: cd <directory>");
+        }
+        break;
+    case B_PWD: /* built-in command: pwd */
+        {
+            char buf[MAXLINE];
+
+            if (port_getcwd(buf, sizeof buf)) {
+                printf("%s\n", buf);
+            } else {
+                fprintf(stderr, "pwd: cannot determine current directory\n");
+                last_status = 1;
+            }
         }
         break;
     case B_BREAK:    /* break [n]: exit the n innermost enclosing loops */

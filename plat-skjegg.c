@@ -93,6 +93,10 @@ int   port_getpid(void)                            { return 1; } /* no pid names
 char *port_getenv(const char *name)                { return getenv(name); }
 char **port_environ(void)                          { extern char **environ; return environ; }
 int   port_chdir(const char *path)                 { return fs_chdir(path); }
+/* The fs interpose moves the cwd with fs_chdir but exposes no read of it, so the
+ * shell cannot report where it is; pwd says so rather than guess. An fs_getcwd
+ * would fill this in. */
+char *port_getcwd(char *buf, int cap)              { (void)buf; (void)cap; return NULL; }
 
 /*
  * The guest libc reads the environment (getenv, environ) but cannot grow it:

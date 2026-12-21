@@ -84,6 +84,7 @@ char *port_getenv(const char *name)                 { return getenv(name); }
 void  port_setenv(const char *name, const char *v)  { setenv(name, v, 1); }
 char **port_environ(void)                           { return environ; }
 int   port_chdir(const char *path)                  { return chdir(path); }
+char *port_getcwd(char *buf, int cap)               { return getcwd(buf, (size_t)cap); }
 
 /*************************************************************************
  * Byte and descriptor primitives
@@ -134,12 +135,18 @@ int port_ws_termsig(int ws)  { return WTERMSIG(ws); }
 port_handle
 port_fork(void)
 {
+    /* Empty the shared stdout buffer before the fork, so the child inherits
+     * nothing to flush and the parent's pending output is not duplicated. */
+    fflush(stdout);
     return (port_handle)fork();
 }
 
 void
 port_child_exit(int code)
 {
+    /* A builtin that ran in this child (a pipeline stage, say) may hold output
+     * in the stdio buffer; _exit would drop it, so flush first. */
+    fflush(stdout);
     _exit(code);
 }
 

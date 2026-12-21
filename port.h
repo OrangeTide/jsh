@@ -136,6 +136,12 @@ void  port_setenv(const char *name, const char *value);
 char **port_environ(void);                            /* NULL-terminated, for export */
 int   port_chdir(const char *path);                   /* for cd; <0 on error */
 
+/* The current directory, for pwd, written into buf (cap bytes) and returned, or
+ * NULL when the platform cannot report it. The authority is the system, not the
+ * shell: a tracked copy would drift from a cd the system resolves (a ".." it
+ * collapses, say), so pwd asks each time rather than remembering. */
+char *port_getcwd(char *buf, int cap);
+
 /*************************************************************************
  * Byte and descriptor primitives
  *
