@@ -333,6 +333,7 @@ enum builtin {
     B_HASH,
     B_COMMAND,
     B_GETOPTS,
+    B_SHIFT,
 #ifdef PORT_HAVE_KILL
     B_KILL,
 #endif
@@ -429,6 +430,7 @@ static const char * const builtin_list[] = {
     [B_HASH] = "hash",
     [B_COMMAND] = "command",
     [B_GETOPTS] = "getopts",
+    [B_SHIFT] = "shift",
 #ifdef PORT_HAVE_KILL
     [B_KILL] = "kill",
 #endif
@@ -3577,6 +3579,21 @@ try_builtin(char *argv[])
         break;
     case B_GETOPTS: /* getopts optstring name [arg ...]: parse one option */
         last_status = sh_getopts(argv);
+        break;
+    case B_SHIFT: /* shift [n]: drop the first n positional parameters */
+        {
+            int nsh = argv[1] ? atoi(argv[1]) : 1;
+
+            if (nsh < 0 || nsh > pos_nparams) {
+                fprintf(stderr, "shift: %s: out of range\n",
+                        argv[1] ? argv[1] : "1");
+                last_status = 1;
+            } else {
+                pos_params += nsh;	/* base array stays for free_pos_owned */
+                pos_nparams -= nsh;
+                last_status = 0;
+            }
+        }
         break;
     case B_COMMAND:
         /* `command NAME ...` is intercepted before here, in execute_tree, which
