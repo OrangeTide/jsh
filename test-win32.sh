@@ -97,6 +97,7 @@ C:/two'
 chk 'path prepend' 'path set C:/one; path prepend C:/zero; path'        'C:/zero
 C:/one'
 chk 'path rm'      'path set C:/a; path add C:/b; path rm C:/a; path'   'C:/b'
+chk 'path nocase'  'path set C:/Bin; path add c:/bin; path'            'C:/Bin'
 
 # A script read from a regular file (not a pipe) turns on the cooked reader's
 # block buffering. The shell must not read ahead past the line it is running, so

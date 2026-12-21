@@ -321,7 +321,8 @@ is held in the platform's native format, the entries separated by \fB;\fP on
 DOS and Windows and \fB:\fP elsewhere, so a script edits it portably without
 naming the separator. This is a deliberate deviation from the usual
 \fBPATH=$PATH:dir\fP. A \fB\e\fP in an entry compares equal to a \fB/\fP, and
-the listing shows \fB/\fP.
+the listing shows \fB/\fP. On DOS and Windows, where the filesystem ignores
+case, the entry compare ignores ASCII case too.
 .TP
 .B kill
 Terminate a child the shell started, by its handle. This is a built-in only on

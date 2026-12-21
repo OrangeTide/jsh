@@ -103,11 +103,14 @@ printf '%s\n' \
     'path prepend C:/zero' \
     'path rm C:/two' \
     'path' \
+    'path set C:/Bin' \
+    'path add c:/bin' \
+    'path' \
     'echo ok2' > "$run/in.txt"
 
 want=$(printf '%s\n' hello\ world HI written one two '[nested]' HI 1 a b c ok yep 0 done \
     yes yes yes yes yes 1 yes no 2 hi-42 hi 'one two' 'A B C' 'alias sx=echo y' hi \
-    C:/zero C:/one ok2)
+    C:/zero C:/one C:/Bin ok2)
 
 cat > "$conf" <<EOF
 [autoexec]

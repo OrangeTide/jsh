@@ -58,6 +58,12 @@
  *                     own PATH walk and the `path` built-in match the native
  *                     format the platform's spawn resolves against.
  *
+ *   PORT_PATH_NOCASE  Set it where the filesystem ignores case in names, as DOS
+ *                     and Windows do. The `path` built-in then compares PATH
+ *                     entries without regard to ASCII case, so "C:/Bin" and
+ *                     "c:/bin" are the same directory. Left unset, the compare
+ *                     is case-sensitive (POSIX).
+ *
  * jsh.c also uses one derived macro, PORT_SELF_FD_REBIND, set below whenever the
  * shell can rebind its own fd and have a child see the change (fork, or
  * inherited fds). It selects the in-process redirection strategy: dup2 the

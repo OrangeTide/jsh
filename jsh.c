@@ -3661,7 +3661,8 @@ nomore:
 /*
  * path_entry_eq - does the entry a[0..alen) name the same directory as the
  * NUL-terminated b? '\' and '/' compare equal, so a native "C:\bin" matches the
- * same path written "C:/bin". The compare is case-sensitive.
+ * same path written "C:/bin". Where PORT_PATH_NOCASE is set (DOS, Windows) the
+ * compare also ignores ASCII case; otherwise it is case-sensitive (POSIX).
  */
 static int
 path_entry_eq(const char *a, int alen, const char *b)
@@ -3671,6 +3672,12 @@ path_entry_eq(const char *a, int alen, const char *b)
     for (i = 0; i < alen && b[i]; i++) {
         char ca = (a[i] == '\\') ? '/' : a[i];
         char cb = (b[i] == '\\') ? '/' : b[i];
+#ifdef PORT_PATH_NOCASE
+        if (ca >= 'A' && ca <= 'Z')
+            ca += 'a' - 'A';
+        if (cb >= 'A' && cb <= 'Z')
+            cb += 'a' - 'A';
+#endif
         if (ca != cb)
             return 0;
     }

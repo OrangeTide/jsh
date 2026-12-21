@@ -18,8 +18,10 @@ Unreleased
   PORT_PATH_SEP capability macro) and ':' elsewhere, so a script edits it
   portably without naming the separator or minding backslashes. The shell's own
   PATH walk now honors that separator too, so which, type and hash resolve
-  correctly on DOS and Windows. This is a deliberate deviation from the usual
-  PATH=$PATH:dir.
+  correctly on DOS and Windows, and on those case-insensitive platforms the
+  path builtin compares entries without regard to case (the new
+  PORT_PATH_NOCASE capability macro). This is a deliberate deviation from the
+  usual PATH=$PATH:dir.
 - Made cd with no argument change to $HOME.
 - Tracked the working directory in $PWD, which cd keeps current.
 - Imported the environment as shell variables at startup, so a name a parent

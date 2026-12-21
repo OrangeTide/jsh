@@ -60,6 +60,8 @@ the top of `port.h`; in brief:
 | `PORT_LIBC_FREESTANDING` | the C library is not reached through the usual `<stdio.h>` family; `port.h` includes the platform's own headers instead |
 | `PORT_NEED_JSHMAIN` | the loader calls `jshmain`, not `main` |
 | `PORT_HAVE_KILL` | the platform has a working `port_kill`, so jsh builds a `kill` built-in; without it `kill` is not a built-in and resolves as an external command |
+| `PORT_PATH_SEP` | the PATH entry separator as a char constant; defaults to `':'`, a DOS or Windows port sets `';'` |
+| `PORT_PATH_NOCASE` | the filesystem ignores case, so the `path` built-in compares PATH entries case-insensitively; set on DOS and Windows |
 
 One derived macro, `PORT_SELF_FD_REBIND`, is set automatically when the shell
 can rebind its own fd and have a child see it (fork, or `PORT_INHERIT_FDS`). It
