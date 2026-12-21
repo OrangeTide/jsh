@@ -55,6 +55,7 @@ int   port_getpid(void)                            { return _getpid(); }
 char *port_getenv(const char *name)                { return getenv(name); }
 void  port_setenv(const char *name, const char *v) { _putenv_s(name, v); }
 void  port_unsetenv(const char *name)              { _putenv_s(name, ""); }
+int   port_can_exec(const char *path)              { return _access(path, 0) == 0; }
 char **port_environ(void)                          { return _environ; }
 int   port_chdir(const char *path)                 { return _chdir(path); }
 char *port_getcwd(char *buf, int cap)              { return _getcwd(buf, cap); }

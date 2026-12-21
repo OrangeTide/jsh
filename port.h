@@ -134,6 +134,12 @@ int   port_getpid(void);                              /* for $$ */
 char *port_getenv(const char *name);
 void  port_setenv(const char *name, const char *value);
 void  port_unsetenv(const char *name);                /* for unset */
+
+/* True if path names a file this platform would run, for which, type and
+ * command -v to report. A platform that cannot test a file for execute returns
+ * 0; those builtins then report the name as not found rather than guess. */
+int   port_can_exec(const char *path);
+
 char **port_environ(void);                            /* NULL-terminated, for export */
 int   port_chdir(const char *path);                   /* for cd; <0 on error */
 

@@ -61,6 +61,9 @@ char *port_getcwd(char *buf, int cap) { (void)buf; (void)cap; return nil; }
 char *port_getenv(const char *name)                  { (void)name; return nil; }
 void  port_setenv(const char *name, const char *v)   { (void)name; (void)v; }
 void  port_unsetenv(const char *name)                { (void)name; }
+/* JOS has no execute-permission test, so which/type/command -v report a name
+ * as not found rather than guess. Wire this to a real check if JOS gains one. */
+int   port_can_exec(const char *path)                { (void)path; return 0; }
 char **port_environ(void)                            { static char *empty[1] = { nil }; return empty; }
 
 /*************************************************************************

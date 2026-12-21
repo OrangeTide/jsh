@@ -15,6 +15,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -83,6 +84,17 @@ int   port_getpid(void)                             { return (int)getpid(); }
 char *port_getenv(const char *name)                 { return getenv(name); }
 void  port_setenv(const char *name, const char *v)  { setenv(name, v, 1); }
 void  port_unsetenv(const char *name)               { unsetenv(name); }
+int
+port_can_exec(const char *path)
+{
+    struct stat st;
+
+    /* A directory passes access(X_OK) (it is searchable), so require a regular
+     * file as well, the way an exec would. */
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+        return 0;
+    return access(path, X_OK) == 0;
+}
 char **port_environ(void)                           { return environ; }
 int   port_chdir(const char *path)                  { return chdir(path); }
 char *port_getcwd(char *buf, int cap)               { return getcwd(buf, (size_t)cap); }

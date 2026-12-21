@@ -55,6 +55,26 @@ int   port_getpid(void)                            { return getpid(); }
 char *port_getenv(const char *name)                { return getenv(name); }
 void  port_setenv(const char *name, const char *v) { setenv(name, v, 1); }
 void  port_unsetenv(const char *name)              { unsetenv(name); }
+int
+port_can_exec(const char *path)
+{
+    char buf[140];
+    size_t len = strlen(path);
+
+    /* DOS executability is by extension, and spawnvp retries a bare name with
+     * .exe then .com, so which must look the same way, not just for the name
+     * as given. */
+    if (access(path, 0) == 0)
+        return 1;
+    if (len + 5 > sizeof buf)
+        return 0;
+    memcpy(buf, path, len);
+    memcpy(buf + len, ".exe", 5);
+    if (access(buf, 0) == 0)
+        return 1;
+    memcpy(buf + len, ".com", 5);
+    return access(buf, 0) == 0;
+}
 char **port_environ(void)                          { return environ; }
 int   port_chdir(const char *path)                 { return chdir(path); }
 char *port_getcwd(char *buf, int cap)              { return getcwd(buf, cap); }

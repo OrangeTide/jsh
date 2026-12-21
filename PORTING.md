@@ -77,7 +77,7 @@ in-process builtin unredirected.
   that decides whether a prompt is printed. A cooked-console platform that is
   still interactive should return 1.
 - **Identity, environment, cwd**: `port_getpid`, `port_getenv`, `port_setenv`,
-  `port_environ`, `port_chdir`.
+  `port_unsetenv`, `port_environ`, `port_can_exec`, `port_chdir`, `port_getcwd`.
 - **Descriptors**: `port_read`, `port_write`, `port_close`, `port_lseek`,
   `port_open_read`, `port_open_write`, `port_pipe`, `port_dup`, `port_dup2`.
   `port_open_write` hides the open flags and any truncate/append quirk.
@@ -201,6 +201,10 @@ Lessons:
   `port_setenv` is therefore a no-op: `export` cannot propagate a name to a
   spawned child. The shell still keeps exported names in its own variable table,
   so `$VAR` expansion in the shell is unaffected.
+- `port_can_exec` returns 0 and `port_getcwd` returns NULL: the guest resolves a
+  command through its fs mounts at spawn time and reports no working directory,
+  so `which`/`type`/`command -v` report a name as not found and `pwd`/`$PWD`
+  have nothing to show. Wire either to a real fs query if skjegg gains one.
 - `PORT_HAVE_KILL` is set, because `skj_kill` signals a spawn handle and the
   guest has no external kill program to fall back on.
 - The spawn request is a row of pointer-width words, so it holds on an ILP32
@@ -217,7 +221,10 @@ inherited fds and a freestanding libc; the console is cooked. It leaves
 `PORT_HAVE_KILL` unset, so `kill` is not a built-in and resolves as an external
 command. Soft spot to check when first built: the `export` builtin calls
 `port_getenv`/`port_setenv`/`port_environ`, which the JOS libc may not provide
-and a porter may need to stub, as the skjegg port did.
+and a porter may need to stub, as the skjegg port did. `port_can_exec` returns 0
+and `port_getcwd` returns NULL for the same reason, so `which`/`type` report
+not found and `pwd`/`$PWD` are blank until a JOS file test and getcwd are wired
+in.
 
 ### DOS (`plat-dos.c`) -- built with Open Watcom, tested under dosbox
 

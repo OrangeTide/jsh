@@ -325,6 +325,7 @@ enum builtin {
     B_LOCAL,
     B_EXPORT,
     B_UNSET,
+    B_WHICH,
 #ifdef PORT_HAVE_KILL
     B_KILL,
 #endif
@@ -414,6 +415,7 @@ static const char * const builtin_list[] = {
     [B_RETURN] = "return", [B_LOCAL] = "local",
     [B_EXPORT] = "export",
     [B_UNSET] = "unset",
+    [B_WHICH] = "which",
 #ifdef PORT_HAVE_KILL
     [B_KILL] = "kill",
 #endif
@@ -2815,6 +2817,52 @@ lookup_builtin(const char *cmd)
     return -1;
 }
 
+/*
+ * which_path - find where a command name resolves as an external, for which.
+ *
+ * A name with a slash is a path, tested as given. A bare name is searched along
+ * PATH the way a spawn resolves it: each entry joined to the name and offered to
+ * port_can_exec, the first that runs winning. The resolved path is written into
+ * buf (cap bytes). Returns 1 and fills buf on a hit, 0 on none.
+ */
+static int
+which_path(const char *name, char *buf, int cap)
+{
+    const char *path, *p, *q, *s;
+    int n;
+
+    if (strchr(name, '/')) {
+        for (n = 0, s = name; *s && n < cap - 1; s++)
+            buf[n++] = *s;
+        buf[n] = '\0';
+        return port_can_exec(buf);
+    }
+    path = get_var("PATH");
+    if (path == NULL)
+        path = port_getenv("PATH");
+    if (path == NULL)
+        return 0;
+    for (p = path; *p;) {
+        q = p;
+        n = 0;
+        while (*q && *q != ':' && n < cap - 1)
+            buf[n++] = *q++;
+        while (*q && *q != ':')		/* drop an over-long entry's tail */
+            q++;
+        if (n == 0 && cap > 1)
+            buf[n++] = '.';		/* an empty entry means the current dir */
+        if (n < cap - 1)
+            buf[n++] = '/';
+        for (s = name; *s && n < cap - 1; s++)
+            buf[n++] = *s;
+        buf[n] = '\0';
+        if (port_can_exec(buf))
+            return 1;
+        p = (*q == ':') ? q + 1 : q;
+    }
+    return 0;
+}
+
 static int
 try_builtin(char *argv[])
 {
@@ -2963,6 +3011,26 @@ try_builtin(char *argv[])
             }
         }
         last_status = 0;
+        break;
+    case B_WHICH: /* which NAME ...: show how each name resolves */
+        {
+            char path[MAXLINE];
+            int i;
+
+            last_status = 0;
+            for (i = 1; argv[i]; i++) {
+                if (lookup_builtin(argv[i]) >= 0) {
+                    printf("%s: shell builtin\n", argv[i]);
+                } else if (findfunc(argv[i]) != NULL) {
+                    printf("%s: shell function\n", argv[i]);
+                } else if (which_path(argv[i], path, sizeof path)) {
+                    puts(path);
+                } else {
+                    printf("%s: not found\n", argv[i]);
+                    last_status = 1;
+                }
+            }
+        }
         break;
     case B_SET: /* set [--] [arg ...]: replace the positional parameters */
         {

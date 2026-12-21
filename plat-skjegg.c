@@ -108,6 +108,10 @@ char *port_getcwd(char *buf, int cap)              { (void)buf; (void)cap; retur
  */
 void  port_setenv(const char *name, const char *v) { (void)name; (void)v; }
 void  port_unsetenv(const char *name)              { (void)name; }
+/* The skjegg guest resolves a command through its fs mounts at spawn time and
+ * has no standalone execute test, so which/type/command -v report a name as not
+ * found rather than guess. */
+int   port_can_exec(const char *path)              { (void)path; return 0; }
 
 /*************************************************************************
  * Byte and descriptor primitives
