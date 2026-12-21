@@ -309,3 +309,34 @@ toolchain:
 - Run under dosbox by `make test-dos16`, which drives the shell with a script
   fed in by DOS redirection and a tiny ia16-built applet tool (echo, cat, upper,
   penv). The same smoke suite as the 32-bit DOS test passes.
+
+### Drive letters and path separators (DOS, Windows)
+
+`jsh.c` names no operating system and does not parse paths. `cd` hands its
+argument straight to `port_chdir`, and the spawn ports hand `argv` to the libc,
+whose own PATH search understands drive letters. So a drive-qualified path is
+just an ordinary word to the shell: `cd C:/work`, `foo > D:/out.txt` and
+`C:/bin/tool` all flow through untouched, and the libc resolves the drive. The
+shell needs no drive-letter concept, and no port should grow one in the shared
+code.
+
+Two details are worth knowing when driving one of these ports:
+
+- Use `/` as the path separator, not `\`. Backslash is the shell's escape
+  character, so `cd C:\work` reaches `chdir` as `C:work`, and inside double
+  quotes a backslash is also stripped. DOS and Windows accept `/` in the system
+  calls jsh uses (`open`, `chdir`, spawn), so forward slashes are the simple fix
+  and need no quoting. A literal backslash still works inside single quotes
+  (`'C:\work'`), where jsh keeps it verbatim. This is the one place the Bourne
+  grammar rubs against DOS paths, and the answer is a convention for the user,
+  not a per-platform change to the lexer.
+- Do not teach `jsh.c` to split `PATH` on `:`. On these platforms `PATH`
+  entries are separated by `;` and each entry carries a drive colon, so a
+  `:`-split would shred them. `jsh.c` never splits `PATH` (the search lives in
+  the libc or the plat file), which is exactly why drive letters work; keep it
+  that way.
+
+A bare drive letter as a `cd` target (`cd C:`, meaning switch the current
+drive) is a DOS-ism with no POSIX `cd` equivalent. `cd` is just `chdir` here, so
+whether it switches drive is up to the libc. If a port wants that behavior, it
+belongs in that port's `port_chdir`, not in the shared `cd`.
