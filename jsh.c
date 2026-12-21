@@ -395,6 +395,7 @@ static port_handle spawn(char *argv[], int forked_flag);
 static port_handle spawn_stage(struct node *stage, const int base[3]);
 #endif
 static int execute_tree(struct node *n, int forked_flag);
+static void set_pwd(void);
 static struct var_frame var_frame_global, *var_frame_head = &var_frame_global;
 
 /*****************************************************************************
@@ -517,6 +518,7 @@ main(int argc, char *argv[])
     port_init();
     terminal_mode = port_isatty();
     atexit(port_term_restore);
+    set_pwd();		/* seed $PWD from the directory the shell starts in */
 
     while (!last_line) {
         drain_background();	/* collect finished background jobs */
@@ -2070,6 +2072,25 @@ export_var(const char *name)
     port_setenv(name, val ? val : "");
 }
 
+/*
+ * set_pwd - track the current directory in PWD, exported so a child inherits it.
+ *
+ * The directory comes from the system through port_getcwd, asked for each time
+ * rather than kept, so a cd the system resolves (a ".." it collapses, say) stays
+ * reflected. A platform that cannot report the directory leaves PWD untouched.
+ * Called at startup and after each successful cd.
+ */
+static void
+set_pwd(void)
+{
+    char buf[MAXLINE];
+
+    if (port_getcwd(buf, sizeof buf) == NULL)
+        return;
+    set_var("PWD", buf);
+    export_var("PWD");
+}
+
 /*****************************************************************************
  * Arithmetic evaluation for $(( expr ))
  *
@@ -2742,6 +2763,8 @@ try_builtin(char *argv[])
             if (port_chdir(argv[1]) < 0) {
                 perror(argv[1]);
                 last_status = 1;
+            } else {
+                set_pwd();	/* cd moved: keep $PWD current */
             }
         } else {
             puts("usage: cd <directory>");
