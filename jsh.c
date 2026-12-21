@@ -335,6 +335,7 @@ enum builtin {
     B_GETOPTS,
     B_SHIFT,
     B_READ,
+    B_PRINTF,
 #ifdef PORT_HAVE_KILL
     B_KILL,
 #endif
@@ -433,6 +434,7 @@ static const char * const builtin_list[] = {
     [B_GETOPTS] = "getopts",
     [B_SHIFT] = "shift",
     [B_READ] = "read",
+    [B_PRINTF] = "printf",
 #ifdef PORT_HAVE_KILL
     [B_KILL] = "kill",
 #endif
@@ -3163,6 +3165,89 @@ command_describe(int verbose, char **names)
 }
 
 /*
+ * printf_fmt - run the format once, pulling arguments from argv at *ai and
+ * writing to stdout. Handles the \n \t \r \\ \a \b \f \v \0 escapes and the
+ * %s %d %i %o %x %X %c conversions and %%; a missing argument reads as "" or 0.
+ * Width and precision are not supported. Returns 1 if the format held a
+ * conversion, so the caller knows whether to repeat it over remaining args.
+ */
+static int
+printf_fmt(const char *fmt, char **argv, int *ai)
+{
+    const char *f = fmt;
+    char numbuf[32];
+    int had_conv = 0;
+
+    while (*f) {
+        if (*f == '\\') {
+            f++;
+            switch (*f) {
+            case 'n':  putchar('\n'); break;
+            case 't':  putchar('\t'); break;
+            case 'r':  putchar('\r'); break;
+            case 'a':  putchar('\a'); break;
+            case 'b':  putchar('\b'); break;
+            case 'f':  putchar('\f'); break;
+            case 'v':  putchar('\v'); break;
+            case '0':  putchar('\0'); break;
+            case '\\': putchar('\\'); break;
+            case '\0': putchar('\\'); continue;	/* trailing backslash */
+            default:   putchar('\\'); putchar(*f); break;
+            }
+            f++;
+        } else if (*f == '%') {
+            char conv;
+            const char *arg;
+
+            f++;
+            if (*f == '%') {
+                putchar('%');
+                f++;
+                continue;
+            }
+            had_conv = 1;
+            conv = *f ? *f : 's';
+            arg = argv[*ai] ? argv[*ai] : "";
+            if (argv[*ai])
+                (*ai)++;
+            switch (conv) {
+            case 's':
+                fputs(arg, stdout);
+                break;
+            case 'd': case 'i':
+                snprintf(numbuf, sizeof numbuf, "%ld", atol(arg));
+                fputs(numbuf, stdout);
+                break;
+            case 'o':
+                snprintf(numbuf, sizeof numbuf, "%lo", (unsigned long)atol(arg));
+                fputs(numbuf, stdout);
+                break;
+            case 'x':
+                snprintf(numbuf, sizeof numbuf, "%lx", (unsigned long)atol(arg));
+                fputs(numbuf, stdout);
+                break;
+            case 'X':
+                snprintf(numbuf, sizeof numbuf, "%lX", (unsigned long)atol(arg));
+                fputs(numbuf, stdout);
+                break;
+            case 'c':
+                putchar(arg[0]);
+                break;
+            default:
+                putchar('%');
+                putchar(conv);
+                break;
+            }
+            if (*f)
+                f++;
+        } else {
+            putchar(*f++);
+        }
+    }
+    return had_conv;
+}
+
+/*
  * getopts - the POSIX option parser, for a script that reads its own flags.
  *
  * Each call returns the next option of the arguments into the named variable,
@@ -3581,6 +3666,24 @@ try_builtin(char *argv[])
         break;
     case B_GETOPTS: /* getopts optstring name [arg ...]: parse one option */
         last_status = sh_getopts(argv);
+        break;
+    case B_PRINTF: /* printf FORMAT [arg ...]: formatted output */
+        {
+            int ai = 2;
+
+            if (argv[1] == NULL) {
+                fprintf(stderr, "usage: printf format [arg ...]\n");
+                last_status = 2;
+                break;
+            }
+            /* Reuse the format over the arguments, at least once, the way
+             * printf(1) does; stop when a cycle consumes no argument. */
+            do {
+                if (!printf_fmt(argv[1], argv, &ai))
+                    break;
+            } while (argv[ai] != NULL);
+            last_status = 0;
+        }
         break;
     case B_READ: /* read NAME ...: a line from stdin, split by whitespace */
         {
