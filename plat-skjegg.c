@@ -107,6 +107,7 @@ char *port_getcwd(char *buf, int cap)              { (void)buf; (void)cap; retur
  * shell is unaffected, and getenv still returns what skj-run passed in.
  */
 void  port_setenv(const char *name, const char *v) { (void)name; (void)v; }
+void  port_unsetenv(const char *name)              { (void)name; }
 
 /*************************************************************************
  * Byte and descriptor primitives

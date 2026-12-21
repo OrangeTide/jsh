@@ -133,6 +133,7 @@ void port_term_restore(void);
 int   port_getpid(void);                              /* for $$ */
 char *port_getenv(const char *name);
 void  port_setenv(const char *name, const char *value);
+void  port_unsetenv(const char *name);                /* for unset */
 char **port_environ(void);                            /* NULL-terminated, for export */
 int   port_chdir(const char *path);                   /* for cd; <0 on error */
 

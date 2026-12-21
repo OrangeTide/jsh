@@ -60,6 +60,7 @@ char *port_getcwd(char *buf, int cap) { (void)buf; (void)cap; return nil; }
  */
 char *port_getenv(const char *name)                  { (void)name; return nil; }
 void  port_setenv(const char *name, const char *v)   { (void)name; (void)v; }
+void  port_unsetenv(const char *name)                { (void)name; }
 char **port_environ(void)                            { static char *empty[1] = { nil }; return empty; }
 
 /*************************************************************************

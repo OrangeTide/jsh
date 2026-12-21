@@ -54,6 +54,7 @@ void port_term_restore(void) { }
 int   port_getpid(void)                            { return getpid(); }
 char *port_getenv(const char *name)                { return getenv(name); }
 void  port_setenv(const char *name, const char *v) { setenv(name, v, 1); }
+void  port_unsetenv(const char *name)              { unsetenv(name); }
 char **port_environ(void)                          { return environ; }
 int   port_chdir(const char *path)                 { return chdir(path); }
 char *port_getcwd(char *buf, int cap)              { return getcwd(buf, cap); }

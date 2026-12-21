@@ -324,6 +324,7 @@ enum builtin {
     B_RETURN,
     B_LOCAL,
     B_EXPORT,
+    B_UNSET,
 #ifdef PORT_HAVE_KILL
     B_KILL,
 #endif
@@ -411,6 +412,7 @@ static const char * const builtin_list[] = {
     [B_BREAK] = "break", [B_CONTINUE] = "continue",
     [B_RETURN] = "return", [B_LOCAL] = "local",
     [B_EXPORT] = "export",
+    [B_UNSET] = "unset",
 #ifdef PORT_HAVE_KILL
     [B_KILL] = "kill",
 #endif
@@ -1990,6 +1992,38 @@ set_local_var(const char *var, const char *value)
 }
 
 /*
+ * del_var - remove a variable from every frame that defines it.
+ *
+ * unset drops the name outright, so a copy in an outer frame does not reappear
+ * once a local in front of it is gone. Returns 1 if any copy was removed.
+ */
+static int
+del_var(const char *var)
+{
+    struct var_frame *frame;
+    int removed = 0;
+
+    for (frame = var_frame_head; frame; frame = frame->next) {
+        struct var **last = &frame->head, *cur;
+
+        while ((cur = *last)) {
+            const char *name;
+
+            extract_var(cur, &name, NULL);
+            if (strcmp(name, var) == 0) {
+                *last = cur->next;
+                cur->next = NULL;
+                free_var(cur);
+                removed = 1;
+            } else {
+                last = &cur->next;
+            }
+        }
+    }
+    return removed;
+}
+
+/*
  * get_var - walk frames and find a variable's value.
  *
  * return NULL if the variable is not found.
@@ -2869,6 +2903,17 @@ try_builtin(char *argv[])
                 } else {
                     export_var(argv[i]);
                 }
+            }
+        }
+        last_status = 0;
+        break;
+    case B_UNSET: /* unset NAME ...: drop shell variables and their exports */
+        {
+            int i;
+
+            for (i = 1; argv[i]; i++) {
+                del_var(argv[i]);
+                port_unsetenv(argv[i]);
             }
         }
         last_status = 0;
