@@ -328,6 +328,7 @@ enum builtin {
     B_WHICH,
     B_TYPE,
     B_HASH,
+    B_COMMAND,
 #ifdef PORT_HAVE_KILL
     B_KILL,
 #endif
@@ -421,6 +422,7 @@ static const char * const builtin_list[] = {
     [B_WHICH] = "which",
     [B_TYPE] = "type",
     [B_HASH] = "hash",
+    [B_COMMAND] = "command",
 #ifdef PORT_HAVE_KILL
     [B_KILL] = "kill",
 #endif
@@ -3213,6 +3215,12 @@ try_builtin(char *argv[])
     case B_COLON:
         last_status = 0;
         break;
+    case B_COMMAND:
+        /* `command NAME ...` is intercepted before here, in execute_tree, which
+         * strips the word and runs the rest with no function lookup. Reaching
+         * this case means a bare `command` with nothing to run: do nothing. */
+        last_status = 0;
+        break;
     }
 
     return 1;
@@ -3479,6 +3487,11 @@ spawn_stage(struct node *stage, const int base[3])
     }
     eargc = cmd->cmd.argc;
     eargv = expand_args(&eargc, cmd->cmd.argv);
+    /* `command NAME ...` as a pipeline stage: drop the word so the real
+     * command spawns, matching the N_CMD path. A bare `command` is left alone
+     * for port_spawn to report. */
+    while (eargv[0] && strcmp(eargv[0], "command") == 0 && eargv[1] != NULL)
+        eargv++;
     h = port_spawn(eargv, fds);
     for (i = 0; i < nopen; i++)
         port_close(openfds[i]);
@@ -3614,6 +3627,21 @@ execute_tree(struct node *n, int forked_flag)
          */
         int eargc = n->cmd.argc;
         char **eargv = expand_args(&eargc, n->cmd.argv);
+        int nofunc = 0;
+
+        /*
+         * `command NAME ...` runs NAME as a builtin or external, never a shell
+         * function, so the real command shows through a function of the same
+         * name. Strip the word (and a repeated prefix) and mark the rest to skip
+         * the function step below; a bare `command` with nothing after it falls
+         * through to its own builtin case. The rest runs by the same paths as
+         * any command, so a builtin still runs and an external still spawns.
+         */
+        while (eargv[0] && strcmp(eargv[0], "command") == 0 && eargv[1] != NULL) {
+            eargv++;
+            eargc--;
+            nofunc = 1;
+        }
 
         /* try built-in commands: exit, cd, ... A builtin reports its outcome
          * in last_status (0 success), which if/while/&& read, so propagate it
@@ -3626,7 +3654,7 @@ execute_tree(struct node *n, int forked_flag)
          * leaf that may exec in place, and if we are already in a forked context
          * (a pipe or subshell child) it still needs each command to fork.
          */
-        if (eargv[0] && (f = findfunc(eargv[0])) != NULL) {
+        if (!nofunc && eargv[0] && (f = findfunc(eargv[0])) != NULL) {
             /* run the body with the call's arguments as $1..$n, $0 the name */
             char **save_p = pos_params;
             int save_n = pos_nparams;
