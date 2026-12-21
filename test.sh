@@ -202,6 +202,12 @@ done
 check_file 'file: long line aborts' "$big
 " 'overflow!'
 
+# $PWD tracks a logical working directory across cd (no symlink resolution)
+check 'pwd cd absolute'  'cd /tmp; echo $PWD'            '/tmp'
+check 'pwd cd relative'  'cd /; cd tmp; echo $PWD'       '/tmp'
+check 'pwd cd dot'       'cd /tmp; cd .; echo $PWD'      '/tmp'
+check 'pwd cd dotdot'    'cd /tmp; cd ..; echo $PWD'     '/'
+
 # --version prints "jsh <version>" from the @version line and exits
 want="jsh $(sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' jsh.c)"
 got=$("$jsh" --version)

@@ -405,7 +405,7 @@ static port_handle spawn(char *argv[], int forked_flag);
 static port_handle spawn_stage(struct node *stage, const int base[3]);
 #endif
 static int execute_tree(struct node *n, int forked_flag);
-static void set_pwd(void);
+static void set_pwd(const char *target);
 static void import_environ(void);
 static void hash_clear(void);
 static struct var_frame var_frame_global, *var_frame_head = &var_frame_global;
@@ -537,7 +537,7 @@ main(int argc, char *argv[])
     terminal_mode = port_isatty();
     atexit(port_term_restore);
     import_environ();	/* make $HOME, $PATH and the rest visible to expansion */
-    set_pwd();		/* seed $PWD from the directory the shell starts in */
+    set_pwd(NULL);	/* seed $PWD from the directory the shell starts in */
 
     while (!last_line) {
         drain_background();	/* collect finished background jobs */
@@ -2200,21 +2200,99 @@ free_env(char **env)
 }
 
 /*
- * set_pwd - track the current directory in PWD, exported so a child inherits it.
+ * normalize_path - resolve "." and ".." textually in an absolute path.
  *
- * The directory comes from the system through port_getcwd, asked for each time
- * rather than kept, so a cd the system resolves (a ".." it collapses, say) stays
- * reflected. A platform that cannot report the directory leaves PWD untouched.
- * Called at startup and after each successful cd.
+ * A logical normalization: it collapses repeated slashes, drops ".", and pops a
+ * component for "..", all without touching the filesystem, so a symlink in the
+ * path is preserved rather than resolved. in must be absolute; the result is
+ * written to buf (cap bytes) and is "/" when everything cancels out.
  */
 static void
-set_pwd(void)
+normalize_path(const char *in, char *buf, int cap)
 {
-    char buf[MAXLINE];
+    const char *p = in;
+    int len = 0;
+    int stack[64], sp = 0;	/* buf offset of each kept component's '/' */
 
-    if (port_getcwd(buf, sizeof buf) == NULL)
+    while (*p) {
+        const char *seg;
+        int seglen;
+
+        while (*p == '/')
+            p++;
+        if (*p == '\0')
+            break;
+        seg = p;
+        while (*p && *p != '/')
+            p++;
+        seglen = (int)(p - seg);
+        if (seglen == 1 && seg[0] == '.')
+            continue;
+        if (seglen == 2 && seg[0] == '.' && seg[1] == '.') {
+            if (sp > 0)
+                len = stack[--sp];	/* pop the last component */
+            continue;
+        }
+        if (sp < (int)(sizeof stack / sizeof stack[0]) &&
+            len + 1 + seglen < cap) {
+            stack[sp++] = len;
+            buf[len++] = '/';
+            memcpy(buf + len, seg, (size_t)seglen);
+            len += seglen;
+        }
+    }
+    if (len == 0)
+        buf[len++] = '/';
+    buf[len] = '\0';
+}
+
+/*
+ * set_pwd - track a logical working directory in PWD, exported so a child
+ * inherits it. A logical PWD keeps the path the user walked, symlinks and all,
+ * rather than the system's resolved path.
+ *
+ * With a target (after cd) PWD is the target resolved against the current PWD
+ * and normalized, so "cd ." and "cd foo/.." keep the name the user sees. With
+ * no target (at startup) an absolute inherited PWD is trusted, else the system
+ * is asked through port_getcwd. A platform that can neither report the
+ * directory nor inherit a PWD leaves it unset.
+ */
+static void
+set_pwd(const char *target)
+{
+    char cur[MAXLINE], joined[MAXLINE], norm[MAXLINE];
+    const char *base;
+
+    if (target == NULL) {
+        base = get_var("PWD");
+        if (base != NULL && base[0] == '/') {
+            normalize_path(base, norm, sizeof norm);
+            set_var("PWD", norm);
+            export_var("PWD");
+            return;
+        }
+        if (port_getcwd(cur, sizeof cur) == NULL)
+            return;
+        set_var("PWD", cur);
+        export_var("PWD");
         return;
-    set_var("PWD", buf);
+    }
+    if (target[0] == '/') {
+        normalize_path(target, norm, sizeof norm);
+    } else {
+        base = get_var("PWD");
+        if (base == NULL || base[0] != '/') {
+            /* no logical base to extend: ask the system instead */
+            if (port_getcwd(cur, sizeof cur) == NULL)
+                return;
+            set_var("PWD", cur);
+            export_var("PWD");
+            return;
+        }
+        snprintf(joined, sizeof joined, "%s/%s", base, target);
+        normalize_path(joined, norm, sizeof norm);
+    }
+    set_var("PWD", norm);
     export_var("PWD");
 }
 
@@ -3269,7 +3347,7 @@ try_builtin(char *argv[])
                 perror(target);
                 last_status = 1;
             } else {
-                set_pwd();	/* cd moved: keep $PWD current */
+                set_pwd(target);	/* cd moved: keep $PWD current */
             }
         }
         break;
