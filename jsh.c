@@ -326,6 +326,7 @@ enum builtin {
     B_EXPORT,
     B_UNSET,
     B_WHICH,
+    B_TYPE,
 #ifdef PORT_HAVE_KILL
     B_KILL,
 #endif
@@ -416,6 +417,7 @@ static const char * const builtin_list[] = {
     [B_EXPORT] = "export",
     [B_UNSET] = "unset",
     [B_WHICH] = "which",
+    [B_TYPE] = "type",
 #ifdef PORT_HAVE_KILL
     [B_KILL] = "kill",
 #endif
@@ -3025,6 +3027,26 @@ try_builtin(char *argv[])
                     printf("%s: shell function\n", argv[i]);
                 } else if (which_path(argv[i], path, sizeof path)) {
                     puts(path);
+                } else {
+                    printf("%s: not found\n", argv[i]);
+                    last_status = 1;
+                }
+            }
+        }
+        break;
+    case B_TYPE: /* type NAME ...: say what kind of name each is */
+        {
+            char path[MAXLINE];
+            int i;
+
+            last_status = 0;
+            for (i = 1; argv[i]; i++) {
+                if (lookup_builtin(argv[i]) >= 0) {
+                    printf("%s is a shell builtin\n", argv[i]);
+                } else if (findfunc(argv[i]) != NULL) {
+                    printf("%s is a shell function\n", argv[i]);
+                } else if (which_path(argv[i], path, sizeof path)) {
+                    printf("%s is %s\n", argv[i], path);
                 } else {
                     printf("%s: not found\n", argv[i]);
                     last_status = 1;
