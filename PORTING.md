@@ -77,7 +77,12 @@ in-process builtin unredirected.
   that decides whether a prompt is printed. A cooked-console platform that is
   still interactive should return 1.
 - **Identity, environment, cwd**: `port_getpid`, `port_environ`,
-  `port_can_exec`, `port_chdir`, `port_getcwd`. `port_environ` gives the
+  `port_can_exec`, `port_filestat`, `port_chdir`, `port_getcwd`.
+  `port_filestat` backs the `test` builtin's file predicates: it returns a
+  bitmask of the `PORT_F_*` bits (exists, regular, directory, readable,
+  writable, executable) true of a path, or 0 when it cannot examine the path, so
+  a platform that cannot stat leaves every file test false. `port_environ` gives
+  the
   inherited environment once at startup; the shell then owns its own
   environment (built from its exported variables) and hands it to each child
   through `port_spawn`/`port_child_exec`, so there is no `port_getenv`,
@@ -120,13 +125,14 @@ platform need not define `port_cmdsub_out`.
 these names, either through the usual headers or, under
 `PORT_LIBC_FREESTANDING`, through its own:
 
-- string / memory: `strlen`, `strcmp`, `strchr`, `strcspn`, `memcmp`, `memcpy`,
-  `memmove`
-- memory allocation: `malloc`, `calloc`, `free`
-- formatted output: `printf`, `snprintf`, `puts`, `perror`
+- string / memory: `strlen`, `strcmp`, `strncmp`, `strchr`, `strcspn`,
+  `strcpy`, `memcmp`, `memcpy`, `memmove`
+- memory allocation: `malloc`, `calloc`, `realloc`, `free`
+- formatted output: `printf`, `fprintf`, `snprintf`, `puts`, `fputs`,
+  `putchar`, `perror`
 - conversion: `atoi`, `atol`
 - character classes: `isdigit`, `isalpha`, `isalnum`
-- control: `exit`, `atexit`, `setjmp`, `longjmp` (and `jmp_buf`)
+- control: `exit`, `atexit`, `abort`, `setjmp`, `longjmp` (and `jmp_buf`)
 
 Everything else the shell needs from the system, including the whole process
 model, the console, files, pipes and the environment, is reached through the
@@ -135,6 +141,14 @@ seam, not the C library, so a platform supplies it in its plat file.
 The node arena is a fixed 16 KB static buffer, so a platform needs no heap for
 parsing; `malloc`/`calloc`/`free` are used only for variables, function bodies
 and the `set` parameter array.
+
+When you add static data to `jsh.c` (a table, a fixed buffer, a larger cache),
+watch the total bss. A freestanding loader may map the image into a fixed page
+window and turn the tail of those pages into zeroed bss; a static array that
+pushes the image past that window faults the whole shell at startup, with no
+obvious link back to the change that caused it. Prefer a modest fixed array or a
+small arena over a large static. The hash cache caps a stored path at `HASHPATH`
+(256) bytes for this reason, and the alias table is a small fixed array.
 
 ## Adding a platform
 

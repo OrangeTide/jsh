@@ -87,8 +87,9 @@
  *   for/in/do/done, case/esac)
  * - Functions (NAME() { list; })
  * - Built-ins: cd, pwd, export, unset, set, true, false, :, break, continue,
- *   return, local, which, type, hash, command, getopts (and kill where the
- *   platform supports it)
+ *   return, local, which, type, hash, command, getopts, shift, read, printf,
+ *   test (and its [ spelling), alias, unalias (and kill where the platform
+ *   supports it)
  * - export NAME[=value] to pass a variable to child processes
  * - Comments (# to end of line) in command position
  * - && / || short-circuit lists
@@ -118,6 +119,9 @@
  * ----
  *
  * [ ] Syntax errors in function definitions can leak memory.
+ * [ ] The hash cache stores a resolved path only up to HASHPATH (256) bytes and
+ *     skips a longer one, which then resolves afresh every time rather than
+ *     caching. The cap keeps the cache a small fixed array for tiny targets.
  * [x] Keywords should only be parsed in command positions. A reserved word past
  *     the command name is now an ordinary argument (echo done prints "done").
  *
@@ -128,11 +132,11 @@
  *     for the call's arguments and a local-variable frame per call
  * [x] variables, both global and local (the `local` built-in declares names in
  *     the current function frame)
- * [ ] remaining built-ins: eval, exec, dot (.), test/[, read, shift, printf
- *     (cd, pwd, export, unset, set, which, type, hash, command, getopts, break,
- *     continue, return, local, true, false and : are done; kill is a built-in
- *     only where the platform defines PORT_HAVE_KILL, otherwise it resolves as
- *     an external command)
+ * [ ] remaining built-ins: eval, exec, dot (.)
+ *     (cd, pwd, export, unset, set, which, type, hash, command, getopts, shift,
+ *     read, printf, test/[, alias, unalias, break, continue, return, local,
+ *     true, false and : are done; kill is a built-in only where the platform
+ *     defines PORT_HAVE_KILL, otherwise it resolves as an external command)
  *
  * References
  * ----------

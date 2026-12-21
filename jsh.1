@@ -247,6 +247,58 @@ with any value in
 advancing
 .BR OPTIND .
 .TP
+.BI "shift " [n]
+Drop the first
+.I n
+positional parameters, one by default, renumbering the rest.
+.TP
+.BI "read " "NAME ..."
+Read one line from standard input and split it on whitespace into the named
+variables, the last name taking the rest of the line. The exit status is
+non-zero at end of file.
+.TP
+.BI "printf " "FORMAT [arg ...]"
+Write the arguments under the
+.I FORMAT
+string, which may contain
+.BR %s ", " %d ", " %c " and " %%
+conversions and the usual backslash escapes. The format is reused until the
+arguments run out.
+.TP
+.BR "test " "EXPR, " "[ " "EXPR " ]
+Evaluate the conditional
+.IR EXPR ,
+exiting zero if it is true. The
+.B [
+spelling requires a closing
+.BR ] .
+An expression is a string test
+.RB ( \-z ", " \-n ),
+a file test
+.RB ( \-e ", " \-f ", " \-d ", " \-r ", " \-w ", " \-x ),
+a string comparison
+.RB ( = ", " == ", " != ),
+or an integer comparison
+.RB ( \-eq ", " \-ne ", " \-lt ", " \-le ", " \-gt ", " \-ge ),
+and may be negated with
+.B !
+or grouped with
+.BR "( )" .
+.TP
+.BI "alias " "[name[=value] ...]"
+Define each
+.I name
+as the replacement text
+.IR value ,
+or with a bare name print that alias, or with no argument print every alias. A
+command whose first word names an alias has the word replaced by the alias
+text, split on whitespace, before it runs; the text is not re-quoted.
+.TP
+.BR "unalias " "\-a | " "NAME ..."
+Remove each named alias, or with
+.B \-a
+remove them all.
+.TP
 .B kill
 Terminate a child the shell started, by its handle. This is a built-in only on
 a platform built with

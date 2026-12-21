@@ -7,11 +7,20 @@ Unreleased
   caches and shows command lookups, command runs a command with the shell's own
   functions bypassed (and command -v and -V report a name without running it),
   and getopts parses option arguments.
+- Added more builtins: shift drops positional parameters, read reads a line of
+  input into variables, printf writes formatted output, test (and its [ spelling)
+  evaluates a conditional expression, and alias and unalias define and remove
+  command aliases. A command whose first word names an alias has that word
+  replaced by the alias text before it runs.
 - Made cd with no argument change to $HOME.
 - Tracked the working directory in $PWD, which cd keeps current.
 - Imported the environment as shell variables at startup, so a name a parent
-  exported expands like one assigned in the script.
-- Added the port_getcwd, port_unsetenv and port_can_exec seam calls that these
+  exported expands like one assigned in the script. jsh now owns its own
+  environment: it builds a child's environment from its exported variables
+  rather than mutating the host environment, so the host env seam calls
+  (port_getenv, port_setenv, port_unsetenv) are gone and port_spawn and
+  port_child_exec take the environment to hand the child.
+- Added the port_getcwd, port_can_exec and port_filestat seam calls that these
   builtins need, implemented in every plat file.
 - Read a script from a regular file a block at a time, not a byte at a time.
   Before it runs an external command the shell seeks standard input back to the
