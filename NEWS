@@ -2,6 +2,17 @@ NEWS -- user-visible changes in jsh
 
 Unreleased
 
+- Added builtins: pwd prints the working directory, unset removes a variable,
+  which reports where a name runs, type reports how a name resolves, hash
+  caches and shows command lookups, command runs a command with the shell's own
+  functions bypassed (and command -v and -V report a name without running it),
+  and getopts parses option arguments.
+- Made cd with no argument change to $HOME.
+- Tracked the working directory in $PWD, which cd keeps current.
+- Imported the environment as shell variables at startup, so a name a parent
+  exported expands like one assigned in the script.
+- Added the port_getcwd, port_unsetenv and port_can_exec seam calls that these
+  builtins need, implemented in every plat file.
 - Read a script from a regular file a block at a time, not a byte at a time.
   Before it runs an external command the shell seeks standard input back to the
   first byte it has not consumed, so the command still inherits the rest of the
