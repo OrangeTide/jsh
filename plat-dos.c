@@ -65,6 +65,14 @@ long port_read(int fd, void *buf, long n)        { return read(fd, buf, (unsigne
 long port_write(int fd, const void *buf, long n) { return write(fd, buf, (unsigned)n); }
 int  port_close(int fd)                           { return close(fd); }
 int  port_dup(int fd)                             { return dup(fd); }
+
+long
+port_lseek(int fd, long off, int whence)
+{
+    return (long)lseek(fd, off,
+                       whence == PORT_SEEK_CUR ? SEEK_CUR : SEEK_SET);
+}
+
 int  port_dup2(int oldfd, int newfd)             { return dup2(oldfd, newfd); }
 int  port_pipe(int fd[2])                         { (void)fd; return -1; } /* no pipes */
 

@@ -147,6 +147,20 @@ long port_read(int fd, void *buf, long n);
 long port_write(int fd, const void *buf, long n);
 int  port_close(int fd);
 
+/*
+ * Reposition fd's file offset, like POSIX lseek. whence is PORT_SEEK_SET (an
+ * absolute offset) or PORT_SEEK_CUR (relative to the current offset). Returns
+ * the resulting absolute offset, or -1 when the fd cannot seek: a pipe, a tty,
+ * or a platform with no seek. The reader calls it only on STDIN_FILENO, to read
+ * a script a block at a time when standard input is a regular file, seeking back
+ * to the first unconsumed byte before an external command inherits that fd. A
+ * platform that cannot seek standard input returns -1 and the reader falls back
+ * to reading one byte at a time.
+ */
+#define PORT_SEEK_SET 0
+#define PORT_SEEK_CUR 1
+long port_lseek(int fd, long off, int whence);
+
 /* Open a file for a redirect. Return the fd, or -1 (errno set) on error.
  * port_open_write truncates an existing file unless append is nonzero. */
 int  port_open_read(const char *path);

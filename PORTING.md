@@ -78,10 +78,19 @@ in-process builtin unredirected.
   still interactive should return 1.
 - **Identity, environment, cwd**: `port_getpid`, `port_getenv`, `port_setenv`,
   `port_environ`, `port_chdir`.
-- **Descriptors**: `port_read`, `port_write`, `port_close`, `port_open_read`,
-  `port_open_write`, `port_pipe`, `port_dup`, `port_dup2`. `port_open_write`
-  hides the open flags and any truncate/append quirk. `port_dup`/`port_dup2` are
-  needed only where `PORT_SELF_FD_REBIND` is set.
+- **Descriptors**: `port_read`, `port_write`, `port_close`, `port_lseek`,
+  `port_open_read`, `port_open_write`, `port_pipe`, `port_dup`, `port_dup2`.
+  `port_open_write` hides the open flags and any truncate/append quirk.
+  `port_dup`/`port_dup2` are needed only where `PORT_SELF_FD_REBIND` is set.
+  `port_lseek` mirrors POSIX `lseek` (whence `PORT_SEEK_SET` or `PORT_SEEK_CUR`)
+  and is used only on standard input, so the reader can read a script from a
+  regular file a block at a time (both the raw-tty and cooked readers do this
+  for a redirected file; an interactive tty and a pipe are not seekable and stay
+  byte at a time). Return -1 when the descriptor cannot seek; the reader then
+  falls back to one byte at a time. A port whose standard
+  descriptors can carry a text/binary distinction must set standard input to
+  binary (as the Win32 and DOS ports do in `port_init`) so the byte counts the
+  reader tracks match the file offsets `port_lseek` reports.
 - **Wait status**: `port_ws_exited`, `port_ws_code`, `port_ws_signaled`,
   `port_ws_termsig`. The wait calls fill an `int` whose encoding is the
   platform's own; jsh reads it only through these four.

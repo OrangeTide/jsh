@@ -153,6 +153,7 @@
 #define MAXVARNAME 32
 #define MAXLINE 2048
 #define MAXARGS  64
+#define READ_BLOCK 512   /* reader's read-ahead block for seekable input */
 /* No job table (jobs/fg/bg): `cmd &` runs fire-and-forget, reaped at the
  * prompt (POSIX) or at shell exit (the skj-run sandbox, which has no process
  * suspension, so stop/resume job control does not apply). */
@@ -363,6 +364,8 @@ static void announce_bg(port_handle pid);
 #endif
 static void full_write(int fd, const void *buf, size_t n);
 static int xgetline(void);
+static void input_presync(void);
+static void input_postsync(void);
 static void *arena_alloc(int size);
 static void arena_reset(void);
 static void *node_alloc(int size);
@@ -531,7 +534,9 @@ main(int argc, char *argv[])
             lexpos = linebuf;
             have_peek = 0;
             struct node *tree = p_program();
+            input_presync();
             execute_tree(tree, 0);
+            input_postsync();
             arena_reset();
         }
     }
@@ -623,11 +628,143 @@ syntaxerror(const char *reason)
  * getline implementation
  ****************************************************************************/
 
+/*
+ * Block buffering for a script read from a seekable regular file. Both readers
+ * share it: the reader pulls input a block at a time (rbuf) instead of a byte
+ * at a time. That lets the reader run ahead of the command line it is on and
+ * would swallow input an external command is meant to inherit, so the main loop
+ * brackets each command with input_presync and input_postsync: the first puts
+ * the file offset back at the first byte not yet consumed, the second notices
+ * whether a child moved the offset and either keeps the read-ahead or drops it.
+ * When standard input cannot seek (a pipe or a tty) input_buffered stays 0 and
+ * the reader keeps to one byte at a time, which leaves whatever follows the
+ * current line in the stream for a child to read.
+ */
+static char rbuf[READ_BLOCK]; /* read-ahead buffer, used only when buffering */
+static int  rbuf_len;         /* bytes currently held in rbuf */
+static int  rbuf_pos;         /* next unconsumed byte in rbuf */
+static long rbuf_end;         /* file offset one past rbuf[rbuf_len - 1] */
+static int  input_buffered;   /* standard input is a seekable regular file */
+
+/* Decide once whether standard input can seek, and turn on buffering if so. */
+static void
+input_probe(void)
+{
+    static int probed;
+    long pos;
+
+    if (probed)
+        return;
+    probed = 1;
+    pos = port_lseek(STDIN_FILENO, 0, PORT_SEEK_CUR);
+    if (pos >= 0) {
+        input_buffered = 1;
+        rbuf_end = pos;  /* the buffer is empty, so this is the live offset */
+    }
+}
+
+/* Refill rbuf from the current file offset. Returns the byte count, 0 at EOF. */
+static int
+rbuf_fill(void)
+{
+    int n = (int)port_read(STDIN_FILENO, rbuf, READ_BLOCK);
+
+    if (n < 0)
+        die_p("read");
+    rbuf_pos = 0;
+    rbuf_len = n;
+    rbuf_end += n;
+    return n;
+}
+
+/*
+ * Assemble one line from the read-ahead buffer. Both readers call it once
+ * input_buffered is set; it never echoes, so it suits the raw reader's
+ * non-interactive (redirected-file) case as well as the cooked reader. Returns
+ * the line length, or -1 at EOF with nothing pending. A line longer than
+ * MAXLINE aborts with "overflow!", as the raw and cooked byte readers do.
+ */
+static int
+xgetline_buffered(void)
+{
+    unsigned len = 0;
+    char c;
+
+    for (;;) {
+        if (rbuf_pos == rbuf_len && rbuf_fill() == 0) { /* EOF */
+            last_line = 1;
+            if (len == 0)
+                return -1;
+            break;
+        }
+        c = rbuf[rbuf_pos++];
+        if (c == '\n' || c == '\r')
+            break;
+        if (c == '\b' || c == 127) {	/* editing fallback */
+            if (len > 0)
+                len--;
+            continue;
+        }
+        if (len >= MAXLINE - 1)
+            die("overflow!");
+        linebuf[len++] = c;
+    }
+    linebuf[len] = '\0';
+    linebuf_len = len;
+    return (int)len;
+}
+
+/*
+ * Before a command line runs, position standard input at the first byte the
+ * reader has not consumed, so an external command that inherits the descriptor
+ * reads from there rather than past the read-ahead. A no-op without buffering,
+ * and when the buffer is empty the offset already sits at that byte.
+ */
+static void
+input_presync(void)
+{
+    if (input_buffered && rbuf_pos < rbuf_len)
+        port_lseek(STDIN_FILENO, rbuf_end - (rbuf_len - rbuf_pos),
+                   PORT_SEEK_SET);
+}
+
+/*
+ * After a command line has run, resync the reader with standard input. If the
+ * offset is still where input_presync left it, no child read the descriptor, so
+ * restore the read-ahead offset and keep the buffer. If a child moved it, the
+ * buffered bytes are stale: drop them and continue from where the child left
+ * off. When the buffer was already empty, just record the live offset.
+ */
+static void
+input_postsync(void)
+{
+    long cur, logical;
+
+    if (!input_buffered)
+        return;
+    cur = port_lseek(STDIN_FILENO, 0, PORT_SEEK_CUR);
+    if (cur < 0)
+        return;
+    if (rbuf_pos == rbuf_len) {
+        rbuf_end = cur;
+        return;
+    }
+    logical = rbuf_end - (rbuf_len - rbuf_pos);
+    if (cur == logical)
+        port_lseek(STDIN_FILENO, rbuf_end, PORT_SEEK_SET);
+    else {
+        rbuf_pos = rbuf_len = 0;
+        rbuf_end = cur;
+    }
+}
+
 #ifdef PORT_HAS_RAW_TTY
 /*
  * Raw-tty reader: the console has no line editing of its own, so jsh puts it in
  * raw mode (port_term_raw), echoes each byte as it arrives, and handles
  * backspace itself. Returns the line length, or <0 at EOF with nothing typed.
+ * A script redirected from a seekable file is not interactive, so it takes the
+ * buffered path instead and never enters raw mode.
  */
 static int
 xgetline(void)
@@ -636,6 +773,10 @@ xgetline(void)
     int e;
     char c;
     char *p = linebuf;
+
+    input_probe();
+    if (input_buffered)
+        return xgetline_buffered();
 
     port_term_raw();
     for (len = 0; len < MAXLINE; ) {
@@ -675,6 +816,7 @@ xgetline(void)
  * Cooked reader: the host console already echoes and edits, and port_read
  * returns at a newline. Collect bytes into linebuf without raw mode or an echo
  * of our own, which would double up. EOF with nothing pending ends the shell.
+ * A script from a seekable file takes the buffered path above instead.
  */
 static int
 xgetline(void)
@@ -682,6 +824,10 @@ xgetline(void)
     unsigned len = 0;
     int e;
     char c;
+
+    input_probe();
+    if (input_buffered)
+        return xgetline_buffered();
 
     for (;;) {
         e = (int)port_read(STDIN_FILENO, &c, 1);
@@ -700,8 +846,9 @@ xgetline(void)
                 len--;
             continue;
         }
-        if (len < MAXLINE - 1)
-            linebuf[len++] = c;
+        if (len >= MAXLINE - 1)
+            die("overflow!");
+        linebuf[len++] = c;
     }
     linebuf[len] = '\0';
     linebuf_len = len;

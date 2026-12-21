@@ -17,7 +17,7 @@ command -v wine     >/dev/null 2>&1 || { echo "skip: wine not found"; exit 0; }
 [ -f jsh.exe ] || make port-win32
 
 bin=$(mktemp -d)
-trap 'rm -rf "$bin" wt.txt ap.txt' EXIT
+trap 'rm -rf "$bin" wt.txt ap.txt sc.txt' EXIT
 
 # The test toolset: one binary dispatching on its own name.
 cat > "$bin/wintool.c" <<'EOF'
@@ -69,6 +69,49 @@ chk 'and/or'       'false || echo ok; true && echo yep'                 'ok
 yep'
 chk 'status'       ': ; echo $?'                                        '0'
 chk 'comment'      'echo done # x'                                      'done'
+
+# A script read from a regular file (not a pipe) turns on the cooked reader's
+# block buffering. The shell must not read ahead past the line it is running, so
+# a command that reads standard input still inherits the rest of the file.
+chkf() {
+    printf '%s' "$2" > sc.txt
+    got=$(wine jsh.exe < sc.txt 2>/dev/null)
+    if [ "$got" = "$3" ]; then
+        pass=$((pass + 1))
+    else
+        fail=$((fail + 1))
+        printf 'FAIL: %s\n  expected: %s\n  got:      %s\n' "$1" "$3" "$got"
+    fi
+}
+
+chkf 'file: cat drains leftover' 'echo one
+cat
+LEFTOVER LINE
+more
+' 'one
+LEFTOVER LINE
+more'
+
+chkf 'file: multi-line + blank' 'echo a
+echo b
+
+echo c
+' 'a
+b
+c'
+
+# A long script (~5 KB) forces a refill across the read-ahead block boundary;
+# every line must still run, in order. Built in a loop so no literal is huge.
+long_in=''; long_out=''
+i=1
+while [ "$i" -le 600 ]; do
+    long_in="${long_in}echo L$i
+"
+    long_out="${long_out}L$i
+"
+    i=$((i + 1))
+done
+chkf 'file: across block boundary' "$long_in" "$(printf '%s' "$long_out")"
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

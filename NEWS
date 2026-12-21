@@ -1,5 +1,17 @@
 NEWS -- user-visible changes in jsh
 
+Unreleased
+
+- Read a script from a regular file a block at a time, not a byte at a time.
+  Before it runs an external command the shell seeks standard input back to the
+  first byte it has not consumed, so the command still inherits the rest of the
+  file. A pipe or a terminal cannot seek and is still read a byte at a time. A
+  new port_lseek seam call does the seeking; a port that cannot seek standard
+  input returns -1 and keeps the byte-at-a-time path.
+- An input line longer than the 2048-byte limit now aborts with "overflow!"
+  instead of running a truncated line. This changes the spawn-model ports,
+  whose cooked reader used to truncate; the POSIX reader already aborted.
+
 1.1.0 (2026-12-20)
 
 - Factored a platform seam. jsh.c names no operating system; it calls the

@@ -28,6 +28,26 @@ if [ ! -x "$jsh" ]; then
 	exit 2
 fi
 
+# check_file NAME INPUT EXPECTED -- like check, but the script is a real file on
+# standard input, not a pipe. A seekable regular file turns on the reader's
+# block buffering, so these exercise that path and its seek-back handoff to a
+# child that inherits standard input.
+scfile=$(mktemp)
+trap 'rm -f "$scfile"' EXIT
+check_file() {
+	name=$1
+	printf '%s' "$2" > "$scfile"
+	got=$("$jsh" < "$scfile" 2>&1)
+	if [ "$got" = "$3" ]; then
+		pass=$((pass + 1))
+	else
+		fail=$((fail + 1))
+		printf 'FAIL: %s\n' "$name"
+		printf '  expected: %s\n' "$3"
+		printf '  got:      %s\n' "$got"
+	fi
+}
+
 # Words and quoting
 check 'echo'            'echo hello world'                  'hello world'
 check 'single quote'    "echo 'a  b'"                       'a  b'
@@ -107,6 +127,80 @@ check 'export var'       "export X=1; sh -c 'echo \$X'"       '1'
 check 'export then set'  "export X=1; X=2; sh -c 'echo \$X'"  '2'
 check 'export existing'  "v=hi; export v; sh -c 'echo \$v'"   'hi'
 check 'unexported hidden' "Y=2; sh -c 'echo [\$Y]'"           '[]'
+
+# Block buffering: a script read from a seekable file. The reader must not read
+# ahead past the line it runs, so a command that reads standard input inherits
+# the rest of the file.
+check_file 'file: plain lines' 'echo a
+echo b
+echo c
+'                                                            'a
+b
+c'
+check_file 'file: blank line' 'echo a
+
+echo b
+'                                                            'a
+b'
+check_file 'file: no trailing newline' 'echo x
+echo y'                                                      'x
+y'
+check_file 'file: cat drains rest' 'echo one
+cat
+LEFTOVER LINE
+more
+'                                                            'one
+LEFTOVER LINE
+more'
+check_file 'file: two cats one line' 'echo head
+cat; cat
+tail stuff
+'                                                            'head
+tail stuff'
+
+# A long script forces a refill across the read-ahead block boundary; every
+# line must still run, in order. Built in a loop so no literal is huge.
+long_in=''
+long_exp=''
+i=1
+while [ "$i" -le 600 ]; do
+	long_in="${long_in}echo L$i
+"
+	long_exp="${long_exp}L$i
+"
+	i=$((i + 1))
+done
+check_file 'file: across block boundary' "$long_in" "$(printf '%s' "$long_exp")"
+
+# A cat past the block boundary drains the correct remaining bytes.
+mid_in=''
+mid_exp=''
+i=1
+while [ "$i" -le 500 ]; do
+	mid_in="${mid_in}echo N$i
+"
+	mid_exp="${mid_exp}N$i
+"
+	i=$((i + 1))
+done
+mid_in="${mid_in}cat
+TAIL1
+TAIL2
+"
+mid_exp="${mid_exp}TAIL1
+TAIL2"
+check_file 'file: cat drains past block' "$mid_in" "$mid_exp"
+
+# A line longer than MAXLINE aborts with "overflow!" rather than running a
+# silently truncated command.
+big='echo '
+i=0
+while [ "$i" -lt 2500 ]; do
+	big="${big}x"
+	i=$((i + 1))
+done
+check_file 'file: long line aborts' "$big
+" 'overflow!'
 
 # --version prints "jsh <version>" from the @version line and exits
 want="jsh $(sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' jsh.c)"

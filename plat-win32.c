@@ -64,6 +64,14 @@ int   port_chdir(const char *path)                 { return _chdir(path); }
 long port_read(int fd, void *buf, long n)        { return _read(fd, buf, (unsigned)n); }
 long port_write(int fd, const void *buf, long n) { return _write(fd, buf, (unsigned)n); }
 int  port_close(int fd)                           { return _close(fd); }
+
+long
+port_lseek(int fd, long off, int whence)
+{
+    return (long)_lseek(fd, off,
+                        whence == PORT_SEEK_CUR ? SEEK_CUR : SEEK_SET);
+}
+
 int  port_dup(int fd)                             { return _dup(fd); }
 int  port_dup2(int oldfd, int newfd)             { return _dup2(oldfd, newfd); }
 int  port_pipe(int fd[2])                         { return _pipe(fd, 4096, _O_BINARY); }

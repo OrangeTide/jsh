@@ -69,6 +69,20 @@ int  port_close(int fd)                           { return close(fd); }
 int  port_pipe(int fd[2])                         { return pipe(fd); }
 int  port_dup(int fd)                             { return dup(fd); }
 
+/* Return -1 so the reader keeps to one byte at a time: block buffering stays
+ * off on JOS until its seek() has been checked against the real kernel. JOS
+ * seek takes POSIX whence numbering (SEEK_SET 0, SEEK_CUR 1, SEEK_END 2), so
+ * once verified this can become `return seek(fd, off, whence);`. */
+long
+port_lseek(int fd, long off, int whence)
+{
+    (void)fd;
+    (void)off;
+    (void)whence;
+    return -1;
+}
+
+
 /*
  * JOS has dup but no dup2. Emulate it with the close-then-dup trick: dup
  * returns the lowest free descriptor, so closing newfd first makes newfd that
