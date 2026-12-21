@@ -90,7 +90,6 @@ int  port_isatty(void)       { return 0; }
  *************************************************************************/
 
 int   port_getpid(void)                            { return 1; } /* no pid namespace */
-char *port_getenv(const char *name)                { return getenv(name); }
 char **port_environ(void)                          { extern char **environ; return environ; }
 int   port_chdir(const char *path)                 { return fs_chdir(path); }
 /* The fs interpose moves the cwd with fs_chdir but exposes no read of it, so the
@@ -99,15 +98,12 @@ int   port_chdir(const char *path)                 { return fs_chdir(path); }
 char *port_getcwd(char *buf, int cap)              { (void)buf; (void)cap; return NULL; }
 
 /*
- * The guest libc reads the environment (getenv, environ) but cannot grow it:
- * there is no setenv, and the spawn request carries no environment, so a child
- * inherits the shell's mounts but not its variables. export therefore cannot
- * propagate a name to a spawned child here; it stays a no-op. The shell still
- * keeps exported names in its own variable table, so $VAR expansion in the
- * shell is unaffected, and getenv still returns what skj-run passed in.
+ * The guest reads the inherited environment through port_environ at startup,
+ * but the spawn request carries no environment, so port_spawn cannot hand the
+ * shell's exported variables to a child. export therefore does not reach a
+ * spawned child here; the shell still keeps exported names in its own table, so
+ * $VAR expansion in the shell is unaffected.
  */
-void  port_setenv(const char *name, const char *v) { (void)name; (void)v; }
-void  port_unsetenv(const char *name)              { (void)name; }
 /* The skjegg guest resolves a command through its fs mounts at spawn time and
  * has no standalone execute test, so which/type/command -v report a name as not
  * found rather than guess. */
@@ -219,10 +215,12 @@ resolve_cmd(const char *name, char *buf, int cap)
  * Spawn argv as a fresh sandbox. For each slot k the child's descriptor k is
  * fds[k] when set, else the command-substitution capture fd for slot 1, else
  * the shell's own fd k. Each becomes an {gfd, dst} map entry via fs_fd_backing.
- * Returns the child handle, or 0 on failure (after a "not found" message).
+ * The spawn request carries no environment, so env is ignored and export does
+ * not reach the child. Returns the child handle, or 0 on failure (after a "not
+ * found" message).
  */
 port_handle
-port_spawn(char **argv, const int fds[3])
+port_spawn(char **argv, const int fds[3], char **env)
 {
     char pathbuf[FS_PATH_MAX];
     const char *path;
@@ -231,6 +229,8 @@ port_spawn(char **argv, const int fds[3])
     void *img;
     unsigned len, h;
     int n = 0, k, argc = 0;
+
+    (void)env;
 
     path = resolve_cmd(argv[0], pathbuf, sizeof pathbuf);
     img = slurp_image(path, &len);

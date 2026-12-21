@@ -352,6 +352,7 @@ struct func {
 /* variable definition - immutable strings "var\0value\0" */
 struct var {
     struct var *next;
+    char exported;      /* marked for the environment of spawned commands */
     char data[];
 };
 
@@ -1914,6 +1915,7 @@ alloc_var(const char *var, const char *value)
     size_t valuelen = strlen(value) + 1;
     struct var *v = malloc(sizeof(*v) + varlen + valuelen);
     v->next = NULL;
+    v->exported = 0;
     memcpy(v->data, var, varlen);
     memcpy(v->data + varlen, value, valuelen);
     return v;
@@ -1983,7 +1985,9 @@ _set_frame_var(const char *var, const char *value, struct var_frame *frame)
     while ((cur = *last)) {
         extract_var(cur, &name, NULL);
         if (strcmp(name, var) == 0) {
-            /* replace cur with newvar */
+            /* replace cur with newvar, keeping the export mark: once a name is
+             * exported, a later assignment to it stays exported (POSIX). */
+            newvar->exported = cur->exported;
             *last = newvar;
             newvar->next = cur->next;
             cur->next = NULL;
@@ -2008,16 +2012,16 @@ set_local_var(const char *var, const char *value)
 }
 
 /*
- * del_var - remove a variable from every frame that defines it.
+ * del_var - remove the innermost binding of a variable.
  *
- * unset drops the name outright, so a copy in an outer frame does not reappear
- * once a local in front of it is gone. Returns 1 if any copy was removed.
+ * unset drops the name in the current scope: a local shadowing a global is
+ * removed, revealing the global, the way a shell scopes unset. Returns 1 if a
+ * binding was removed.
  */
 static int
 del_var(const char *var)
 {
     struct var_frame *frame;
-    int removed = 0;
 
     for (frame = var_frame_head; frame; frame = frame->next) {
         struct var **last = &frame->head, *cur;
@@ -2030,13 +2034,12 @@ del_var(const char *var)
                 *last = cur->next;
                 cur->next = NULL;
                 free_var(cur);
-                removed = 1;
-            } else {
-                last = &cur->next;
+                return 1;
             }
+            last = &cur->next;
         }
     }
-    return removed;
+    return 0;
 }
 
 /*
@@ -2097,32 +2100,103 @@ set_var(const char *var, const char *value)
     struct var_frame *frame = find_var_frame(var);
 
     _set_frame_var(var, value, frame ? frame : &var_frame_global);
-    /* An exported variable keeps a copy in the process environment, which a
-     * spawned child inherits. A name already there is exported, so a later
-     * assignment must update it. */
-    if (port_getenv(var) != NULL)
-        port_setenv(var, value);
+    /* An exported name keeps its mark across the assignment (see
+     * _set_frame_var), so build_env picks up the new value: export is sticky,
+     * not a one-time copy. */
     /* A new PATH invalidates every remembered lookup. */
     if (strcmp(var, "PATH") == 0)
         hash_clear();
 }
 
 /*
- * export_var - copy a shell variable into the process environment.
+ * export_var - mark a name for the environment of spawned commands.
  *
- * A name already in the environment stays exported: a plain assignment to it
- * (set_var) keeps the environment copy current. With no shell value and none in
- * the environment, the name is exported empty, so a value assigned later takes
- * effect.
+ * The name is set up in the nearest frame that holds it, or created empty in
+ * the global frame, and flagged exported. build_env later projects every
+ * exported name, at its current value, into the environment a child receives,
+ * so the shell carries its own environment rather than the host's.
  */
 static void
 export_var(const char *name)
 {
-    const char *val = get_var(name);
+    struct var_frame *frame = find_var_frame(name);
+    struct var *v;
 
-    if (val == NULL)
-        val = port_getenv(name);
-    port_setenv(name, val ? val : "");
+    if (frame == NULL) {
+        _set_frame_var(name, "", &var_frame_global);
+        frame = &var_frame_global;
+    }
+    for (v = frame->head; v; v = v->next) {
+        const char *nm;
+
+        extract_var(v, &nm, NULL);
+        if (strcmp(nm, name) == 0) {
+            v->exported = 1;
+            return;
+        }
+    }
+}
+
+/*
+ * build_env - the environment a spawned child receives: every exported name at
+ * its current value, the innermost binding winning a shadow. Returns a malloc'd
+ * NULL-terminated array of malloc'd "NAME=VALUE" strings; free_env frees it.
+ * The shell owns this, so export reaches a child even where the platform has no
+ * setenv of its own.
+ */
+static char **
+build_env(void)
+{
+    struct var_frame *f;
+    struct var *v;
+    int cap = 8, n = 0;
+    char **env = malloc(cap * sizeof *env);
+
+    for (f = var_frame_head; f; f = f->next) {
+        for (v = f->head; v; v = v->next) {
+            const char *name, *val;
+            char *entry;
+            size_t nl, vl;
+            int i, dup = 0;
+
+            if (!v->exported)
+                continue;
+            extract_var(v, &name, NULL);
+            nl = strlen(name);
+            for (i = 0; i < n; i++)	/* a nearer frame already emitted it */
+                if (strncmp(env[i], name, nl) == 0 && env[i][nl] == '=') {
+                    dup = 1;
+                    break;
+                }
+            if (dup)
+                continue;
+            /* Use the effective value, so a non-exported local shadowing an
+             * exported outer name still exports the value in scope. */
+            val = get_var(name);
+            if (n + 1 >= cap) {
+                cap *= 2;
+                env = realloc(env, cap * sizeof *env);
+            }
+            vl = strlen(val);
+            entry = malloc(nl + 1 + vl + 1);
+            memcpy(entry, name, nl);
+            entry[nl] = '=';
+            memcpy(entry + nl + 1, val, vl + 1);
+            env[n++] = entry;
+        }
+    }
+    env[n] = NULL;
+    return env;
+}
+
+static void
+free_env(char **env)
+{
+    char **p;
+
+    for (p = env; *p; p++)
+        free(*p);
+    free(env);
 }
 
 /*
@@ -2149,10 +2223,9 @@ set_pwd(void)
  *
  * Expansion reads shell variables with get_var, not the environment, so a name
  * the shell started with ($HOME, $PATH) would otherwise expand to nothing. Copy
- * each NAME=VALUE the platform hands back into the global frame. The value is
- * already in the environment, so the copy is set straight into the frame rather
- * than re-exported, and it stays exported because the environment still holds
- * it. Called once at startup, before $PWD is seeded.
+ * each NAME=VALUE the platform hands back into the global frame and mark it
+ * exported, since an inherited name passes on to the shell's own children.
+ * Called once at startup, before $PWD is seeded.
  */
 static void
 import_environ(void)
@@ -2173,6 +2246,7 @@ import_environ(void)
         memcpy(name, env[i], n);
         name[n] = '\0';
         _set_frame_var(name, eq + 1, &var_frame_global);
+        export_var(name);
     }
 }
 
@@ -2940,8 +3014,6 @@ which_path(const char *name, char *buf, int cap)
     }
     path = get_var("PATH");
     if (path == NULL)
-        path = port_getenv("PATH");
-    if (path == NULL)
         return 0;
     for (p = path; *p;) {
         q = p;
@@ -3187,8 +3259,6 @@ try_builtin(char *argv[])
              * HOME in the environment, the way a login shell reads it. */
             if (target == NULL) {
                 target = get_var("HOME");
-                if (target == NULL)
-                    target = port_getenv("HOME");
                 if (target != NULL && target[0] == '\0')
                     target = NULL;	/* an empty HOME counts as unset */
             }
@@ -3283,11 +3353,12 @@ try_builtin(char *argv[])
 #endif
     case B_EXPORT: /* export NAME[=value] ...: mark vars for the environment */
         if (argv[1] == NULL) {
-            char **env = port_environ();
+            char **env = build_env();
             int i;
 
             for (i = 0; env[i]; i++)
                 printf("export %s\n", env[i]);
+            free_env(env);
         } else {
             int i;
 
@@ -3306,14 +3377,12 @@ try_builtin(char *argv[])
         }
         last_status = 0;
         break;
-    case B_UNSET: /* unset NAME ...: drop shell variables and their exports */
+    case B_UNSET: /* unset NAME ...: drop a shell variable (and its export) */
         {
             int i;
 
-            for (i = 1; argv[i]; i++) {
+            for (i = 1; argv[i]; i++)
                 del_var(argv[i]);
-                port_unsetenv(argv[i]);
-            }
         }
         last_status = 0;
         break;
@@ -3461,9 +3530,10 @@ static port_handle
 spawn(char *argv[], int forked_flag)
 {
     port_handle child;
+    char **env = build_env();
 
     if (forked_flag) {
-        port_child_exec(argv);		/* returns only on failure */
+        port_child_exec(argv, env);	/* returns only on failure */
         perror(argv[0]);
         port_child_exit(127);
     }
@@ -3471,10 +3541,11 @@ spawn(char *argv[], int forked_flag)
     if (child < 0) {
         perror("fork()");
     } else if (child == 0) {
-        port_child_exec(argv);
+        port_child_exec(argv, env);
         perror(argv[0]);
         port_child_exit(127);
     }
+    free_env(env);			/* only the parent reaches here */
     return child;
 }
 #endif
@@ -3708,7 +3779,12 @@ spawn_stage(struct node *stage, const int base[3])
      * for port_spawn to report. */
     while (eargv[0] && strcmp(eargv[0], "command") == 0 && eargv[1] != NULL)
         eargv++;
-    h = port_spawn(eargv, fds);
+    {
+        char **env = build_env();
+
+        h = port_spawn(eargv, fds, env);
+        free_env(env);
+    }
     for (i = 0; i < nopen; i++)
         port_close(openfds[i]);
     return h;
@@ -3943,8 +4019,10 @@ execute_tree(struct node *n, int forked_flag)
         (void)forked_flag;
         {
             int fds[3] = { -1, -1, -1 };
+            char **env = build_env();
 
-            child = port_spawn(eargv, fds);
+            child = port_spawn(eargv, fds, env);
+            free_env(env);
             if (child <= 0)
                 return 127;
 #ifdef PORT_SERIAL
@@ -4230,7 +4308,12 @@ execute_tree(struct node *n, int forked_flag)
             }
             eargc = cmd->cmd.argc;
             eargv = expand_args(&eargc, cmd->cmd.argv);
-            h = port_spawn(eargv, fds);
+            {
+                char **env = build_env();
+
+                h = port_spawn(eargv, fds, env);
+                free_env(env);
+            }
             for (i = 0; i < nopen; i++)
                 port_close(openfds[i]);
             if (h <= 0)

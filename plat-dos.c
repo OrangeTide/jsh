@@ -52,9 +52,6 @@ void port_term_restore(void) { }
  *************************************************************************/
 
 int   port_getpid(void)                            { return getpid(); }
-char *port_getenv(const char *name)                { return getenv(name); }
-void  port_setenv(const char *name, const char *v) { setenv(name, v, 1); }
-void  port_unsetenv(const char *name)              { unsetenv(name); }
 int
 port_can_exec(const char *path)
 {
@@ -134,11 +131,12 @@ int port_ws_termsig(int ws)  { (void)ws; return 0; }
 /*
  * Launch argv as a child that inherits the shell's descriptors 0-2. Bind each
  * wanted fd onto the matching standard descriptor first, then spawn (which runs
- * the child to completion, since DOS is single-tasking), then restore. spawnvp
- * searches PATH but may not add an extension, so retry a bare name with ".exe".
+ * the child to completion, since DOS is single-tasking), then restore. spawnvpe
+ * searches PATH and hands the child env, but may not add an extension, so retry
+ * a bare name with ".exe".
  */
 port_handle
-port_spawn(char **argv, const int fds[3])
+port_spawn(char **argv, const int fds[3], char **env)
 {
     int save[3];
     int k, rc;
@@ -152,7 +150,7 @@ port_spawn(char **argv, const int fds[3])
         }
     }
 
-    rc = spawnvp(P_WAIT, argv[0], (const char **)argv);
+    rc = spawnvpe(P_WAIT, argv[0], (const char **)argv, (const char **)env);
     if (rc == -1 && errno == ENOENT &&
         !strchr(argv[0], '.') && !strchr(argv[0], '\\') &&
         !strchr(argv[0], '/')) {
@@ -164,7 +162,8 @@ port_spawn(char **argv, const int fds[3])
             memcpy(withext, argv[0], len);
             memcpy(withext + len, ".exe", 5);
             argv[0] = withext;
-            rc = spawnvp(P_WAIT, argv[0], (const char **)argv);
+            rc = spawnvpe(P_WAIT, argv[0], (const char **)argv,
+                          (const char **)env);
             argv[0] = saved0;
         }
     }

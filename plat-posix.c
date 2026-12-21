@@ -81,9 +81,6 @@ port_term_restore(void)
  *************************************************************************/
 
 int   port_getpid(void)                             { return (int)getpid(); }
-char *port_getenv(const char *name)                 { return getenv(name); }
-void  port_setenv(const char *name, const char *v)  { setenv(name, v, 1); }
-void  port_unsetenv(const char *name)               { unsetenv(name); }
 int
 port_can_exec(const char *path)
 {
@@ -198,35 +195,49 @@ padvance(const char **pathp, const char *cmd, char *buf, int cap)
 /*
  * tryexec - exec file directly, then, if it is not an executable image, retry
  * it as a /bin/sh script. argv[-1] is the spare slot expand_args left for the
- * prepended shell name. Returns only on failure.
+ * prepended shell name. env is the environment the shell built. Returns only on
+ * failure.
  */
 static void
-tryexec(const char *file, char **argv)
+tryexec(const char *file, char **argv, char **env)
 {
-    execve(file, argv, environ);
+    execve(file, argv, env);
     if (errno == ENOEXEC) {
         *argv-- = (char *)file;
         *argv = (char *)_PATH_BSHELL;
-        execve(_PATH_BSHELL, argv, environ);
+        execve(_PATH_BSHELL, argv, env);
     }
 }
 
+/* Find NAME in a NULL-terminated "NAME=VALUE" array, or NULL. */
+static const char *
+env_lookup(char **env, const char *name)
+{
+    size_t n = strlen(name);
+    char **e;
+
+    for (e = env; e && *e; e++)
+        if (strncmp(*e, name, n) == 0 && (*e)[n] == '=')
+            return *e + n + 1;
+    return NULL;
+}
+
 void
-port_child_exec(char **argv)
+port_child_exec(char **argv, char **env)
 {
     char filename[PATH_MAX];
     const char *path;
 
     /* A name with a '/' is a path; do not search PATH for it. */
     if (strchr(argv[0], '/')) {
-        tryexec(argv[0], argv);
+        tryexec(argv[0], argv, env);
         return;
     }
-    path = getenv("PATH");
+    path = env_lookup(env, "PATH");
     if (!path)
         path = "/bin:/usr/bin";
     while (path && padvance(&path, argv[0], filename, (int)sizeof filename) >= 0)
-        tryexec(filename, argv);
+        tryexec(filename, argv, env);
     if (!errno)
         errno = ENOENT;
 }

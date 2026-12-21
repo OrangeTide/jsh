@@ -76,8 +76,13 @@ in-process builtin unredirected.
   `port_isatty` reports whether input is interactive, which is the only thing
   that decides whether a prompt is printed. A cooked-console platform that is
   still interactive should return 1.
-- **Identity, environment, cwd**: `port_getpid`, `port_getenv`, `port_setenv`,
-  `port_unsetenv`, `port_environ`, `port_can_exec`, `port_chdir`, `port_getcwd`.
+- **Identity, environment, cwd**: `port_getpid`, `port_environ`,
+  `port_can_exec`, `port_chdir`, `port_getcwd`. `port_environ` gives the
+  inherited environment once at startup; the shell then owns its own
+  environment (built from its exported variables) and hands it to each child
+  through `port_spawn`/`port_child_exec`, so there is no `port_getenv`,
+  `port_setenv` or `port_unsetenv`: the shell neither re-reads nor mutates the
+  host environment.
 - **Descriptors**: `port_read`, `port_write`, `port_close`, `port_lseek`,
   `port_open_read`, `port_open_write`, `port_pipe`, `port_dup`, `port_dup2`.
   `port_open_write` hides the open flags and any truncate/append quirk.
@@ -96,8 +101,12 @@ in-process builtin unredirected.
   platform's own; jsh reads it only through these four.
 - **Process (fork model)**: `port_fork`, `port_child_exec` (PATH search and the
   non-exec shell fallback live here), `port_child_exit`, `port_waitpid`.
+  `port_child_exec` takes the child's environment (the NULL-terminated
+  "NAME=VALUE" array the shell built) and execs with it.
 - **Process (spawn model)**: `port_spawn`, `port_wait`, and, when
-  `PORT_SELF_FD_REBIND` is unset, `port_cmdsub_out`.
+  `PORT_SELF_FD_REBIND` is unset, `port_cmdsub_out`. `port_spawn` also takes the
+  child's environment; a platform whose spawn cannot carry one may ignore it,
+  and then `export` does not reach the child (as on JOS and skjegg).
 - **Both**: `port_reap_nohang` (background reap, may be a no-op), and
   `port_kill` only when the platform sets `PORT_HAVE_KILL` (see below).
 

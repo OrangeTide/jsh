@@ -52,15 +52,13 @@ int   port_chdir(const char *path) { return chdir(path); }
 char *port_getcwd(char *buf, int cap) { (void)buf; (void)cap; return nil; }
 
 /*
- * JOS has no process environment: spawn passes only argv, and the kernel
+ * JOS has no process environment: the kernel spawn passes only argv and
  * resolves a bare command name against /bin, so there is no PATH to read and
  * nothing for a child to inherit. The shell keeps its own variables in its
- * frames (set_var/get_var); export is therefore a no-op here. getenv always
- * misses, setenv drops the value, and the environment lists as empty.
+ * frames (set_var/get_var), but port_spawn cannot carry them, so export does
+ * not reach a child here. port_environ lists as empty, so the shell starts with
+ * no imported names.
  */
-char *port_getenv(const char *name)                  { (void)name; return nil; }
-void  port_setenv(const char *name, const char *v)   { (void)name; (void)v; }
-void  port_unsetenv(const char *name)                { (void)name; }
 /* JOS has no execute-permission test, so which/type/command -v report a name
  * as not found rather than guess. Wire this to a real check if JOS gains one. */
 int   port_can_exec(const char *path)                { (void)path; return 0; }
@@ -160,13 +158,17 @@ int port_ws_termsig(int ws)  { (void)ws; return 0; }
 /*
  * Spawn argv as a fresh program. The child inherits the shell's descriptors
  * 0-2, so bind each requested fd onto the matching shell descriptor first, then
- * spawn, then restore. fds[k] < 0 leaves the shell's own fd k in place.
+ * spawn, then restore. fds[k] < 0 leaves the shell's own fd k in place. The JOS
+ * kernel spawn carries no environment, so env is ignored and export does not
+ * reach the child.
  */
 port_handle
-port_spawn(char **argv, const int fds[3])
+port_spawn(char **argv, const int fds[3], char **env)
 {
     int save[3];
     int k, pid;
+
+    (void)env;
 
     for (k = 0; k < 3; k++) {
         save[k] = -1;

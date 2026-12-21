@@ -52,9 +52,6 @@ void port_term_restore(void) { }
  *************************************************************************/
 
 int   port_getpid(void)                            { return _getpid(); }
-char *port_getenv(const char *name)                { return getenv(name); }
-void  port_setenv(const char *name, const char *v) { _putenv_s(name, v); }
-void  port_unsetenv(const char *name)              { _putenv_s(name, ""); }
 int   port_can_exec(const char *path)              { return _access(path, 0) == 0; }
 char **port_environ(void)                          { return _environ; }
 int   port_chdir(const char *path)                 { return _chdir(path); }
@@ -112,12 +109,12 @@ int port_ws_termsig(int ws)  { (void)ws; return 0; }
 /*
  * Launch argv as a child that inherits the shell's descriptors 0-2. Bind each
  * wanted fd onto the matching standard descriptor first, then spawn, then
- * restore. fds[k] < 0 leaves the shell's own fd k in place. _spawnvp searches
- * PATH but does not add an extension, so retry a bare, extensionless name with
- * ".exe" appended.
+ * restore. fds[k] < 0 leaves the shell's own fd k in place. _spawnvpe searches
+ * PATH and hands the child env, but does not add an extension, so retry a bare,
+ * extensionless name with ".exe" appended.
  */
 port_handle
-port_spawn(char **argv, const int fds[3])
+port_spawn(char **argv, const int fds[3], char **env)
 {
     int save[3];
     int k;
@@ -132,7 +129,8 @@ port_spawn(char **argv, const int fds[3])
         }
     }
 
-    h = _spawnvp(_P_NOWAIT, argv[0], (const char *const *)argv);
+    h = _spawnvpe(_P_NOWAIT, argv[0], (const char *const *)argv,
+                  (const char *const *)env);
     if (h == -1 && errno == ENOENT &&
         !strchr(argv[0], '.') && !strchr(argv[0], '\\') &&
         !strchr(argv[0], '/')) {
@@ -144,7 +142,8 @@ port_spawn(char **argv, const int fds[3])
             memcpy(withext, argv[0], len);
             memcpy(withext + len, ".exe", 5);
             argv[0] = withext;
-            h = _spawnvp(_P_NOWAIT, argv[0], (const char *const *)argv);
+            h = _spawnvpe(_P_NOWAIT, argv[0], (const char *const *)argv,
+                          (const char *const *)env);
             argv[0] = saved0;
         }
     }

@@ -131,16 +131,18 @@ void port_term_restore(void);
  *************************************************************************/
 
 int   port_getpid(void);                              /* for $$ */
-char *port_getenv(const char *name);
-void  port_setenv(const char *name, const char *value);
-void  port_unsetenv(const char *name);                /* for unset */
 
 /* True if path names a file this platform would run, for which, type and
  * command -v to report. A platform that cannot test a file for execute returns
  * 0; those builtins then report the name as not found rather than guess. */
 int   port_can_exec(const char *path);
 
-char **port_environ(void);                            /* NULL-terminated, for export */
+/* The inherited environment at startup, NULL-terminated "NAME=VALUE" strings.
+ * jsh copies it into its own variables once (import_environ) and thereafter
+ * owns the environment it hands to children (see port_spawn / port_child_exec),
+ * so there is no port_setenv/port_getenv: the shell does not mutate or re-read
+ * the host environment. */
+char **port_environ(void);
 int   port_chdir(const char *path);                   /* for cd; <0 on error */
 
 /* The current directory, for pwd, written into buf (cap bytes) and returned, or
@@ -207,11 +209,12 @@ int port_ws_termsig(int ws);   /* that signal number when it did */
 
 /* Fork model. port_fork returns 0 in the child, the child's pid in the parent,
  * or <0 on error. The child calls port_child_exec, which searches PATH, runs
- * the program (falling back to the default shell for a non-exec file), and
- * returns only on failure with errno set; the child then reports and calls
- * port_child_exit. */
+ * the program with env as its environment (a NULL-terminated "NAME=VALUE"
+ * array the shell built from its exported variables), falling back to the
+ * default shell for a non-exec file, and returns only on failure with errno
+ * set; the child then reports and calls port_child_exit. */
 port_handle port_fork(void);
-void        port_child_exec(char **argv);
+void        port_child_exec(char **argv, char **env);
 void        port_child_exit(int code);
 int         port_waitpid(port_handle pid, int *ws);   /* blocking; <0 on error */
 
@@ -222,10 +225,13 @@ int         port_waitpid(port_handle pid, int *ws);   /* blocking; <0 on error *
  * slot k (0,1,2), the child's descriptor k is the shell descriptor fds[k], or,
  * when fds[k] is -1, the shell's own descriptor k. The platform does whatever
  * its process model needs (rebind-and-inherit, or build an explicit fd map).
+ * env is the child's environment, a NULL-terminated "NAME=VALUE" array the
+ * shell built from its exported variables; a platform whose spawn cannot carry
+ * an environment may ignore it, at the cost of export not reaching the child.
  * It searches PATH and reports "cmd: not found" itself. Returns a handle > 0,
  * or <= 0 on failure. port_wait blocks for one child and fills *ws.
  */
-port_handle port_spawn(char **argv, const int fds[3]);
+port_handle port_spawn(char **argv, const int fds[3], char **env);
 int         port_wait(port_handle h, int *ws);
 
 /*
