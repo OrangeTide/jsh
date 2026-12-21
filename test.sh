@@ -221,6 +221,13 @@ check 'test noent'       '[ -e no_such ] || echo no'         'no'
 check 'test false stat'  '[ a = b ]; echo $?'                '1'
 check 'test paren'       '[ "(" -n abc ")" ] && echo yes'    'yes'
 
+check 'alias simple'     "alias g='echo hi'; g"              'hi'
+check 'alias args'       "alias g='echo one'; g two"         'one two'
+check 'alias chain'      "alias a='echo A'; alias b='a B'; b C" 'A B C'
+check 'alias recurse'    "alias e=echo; e done"              'done'
+check 'alias show one'   "alias x='echo y'; alias x"         'alias x=echo y'
+check 'unalias'          "alias x=echo; unalias x; alias x 2>/dev/null; echo gone" 'gone'
+
 # --version prints "jsh <version>" from the @version line and exits
 want="jsh $(sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' jsh.c)"
 got=$("$jsh" --version)

@@ -338,6 +338,8 @@ enum builtin {
     B_PRINTF,
     B_TEST,
     B_BRACKET,
+    B_ALIAS,
+    B_UNALIAS,
 #ifdef PORT_HAVE_KILL
     B_KILL,
 #endif
@@ -439,6 +441,8 @@ static const char * const builtin_list[] = {
     [B_PRINTF] = "printf",
     [B_TEST] = "test",
     [B_BRACKET] = "[",
+    [B_ALIAS] = "alias",
+    [B_UNALIAS] = "unalias",
 #ifdef PORT_HAVE_KILL
     [B_KILL] = "kill",
 #endif
@@ -450,6 +454,23 @@ static const char * const builtin_list[] = {
  * [B_EXEC] = "exec",
  */
 };
+/*
+ * Aliases: a fixed table of name -> replacement text, persistent across input
+ * lines (not arena-allocated). A command whose first word names an alias has
+ * that word replaced by the alias text, split on whitespace, before the command
+ * runs. The text is not re-quoted, so an alias holds a simple word list;
+ * `alias ll='ls -l'` works, embedded quotes in the value do not.
+ */
+#define MAXALIAS      64
+#define ALIAS_NAME_MAX 32
+#define ALIAS_VAL_MAX 256
+struct alias {
+    char name[ALIAS_NAME_MAX];
+    char value[ALIAS_VAL_MAX];
+};
+static struct alias aliases[MAXALIAS];
+static int nalias;
+
 static char linebuf[MAXLINE];
 static unsigned linebuf_len;
 static int last_line; /* xgetline() has seen an EOF, or user has typed "exit" */
@@ -3167,6 +3188,130 @@ command_describe(int verbose, char **names)
 }
 
 /*
+ * find_alias - the index of the alias named name, or -1 if there is none.
+ */
+static int
+find_alias(const char *name)
+{
+    int i;
+
+    for (i = 0; i < nalias; i++)
+        if (strcmp(aliases[i].name, name) == 0)
+            return i;
+    return -1;
+}
+
+/*
+ * set_alias - define or redefine name as value. Returns 0 on success, -1 if the
+ * name or value is too long or the table is full.
+ */
+static int
+set_alias(const char *name, const char *value)
+{
+    int i;
+
+    if (strlen(name) >= ALIAS_NAME_MAX || strlen(value) >= ALIAS_VAL_MAX)
+        return -1;
+    i = find_alias(name);
+    if (i < 0) {
+        if (nalias >= MAXALIAS)
+            return -1;
+        i = nalias++;
+        strcpy(aliases[i].name, name);
+    }
+    strcpy(aliases[i].value, value);
+    return 0;
+}
+
+/*
+ * del_alias - remove the alias named name. Returns 0 if it existed, -1 if not.
+ */
+static int
+del_alias(const char *name)
+{
+    int i = find_alias(name);
+
+    if (i < 0)
+        return -1;
+    aliases[i] = aliases[--nalias];	/* fill the hole with the last entry */
+    return 0;
+}
+
+/*
+ * print_alias - write one alias as `name=value` to standard output, the form
+ * `alias` with no operands prints and that a later `alias` could read back.
+ */
+static void
+print_alias(const struct alias *a)
+{
+    fputs("alias ", stdout);
+    fputs(a->name, stdout);
+    putchar('=');
+    fputs(a->value, stdout);
+    putchar('\n');
+}
+
+/*
+ * alias_expand - if argv[0] names an alias, replace it with the alias text
+ * split on whitespace, prepended to the remaining arguments, and repeat on the
+ * new first word. A name already expanded on this command is not expanded
+ * again, so `alias ls='ls -l'` and mutually recursive aliases both terminate.
+ * The new argv is arena-allocated above the parse tree. Returns the argv to run
+ * and writes its count through pargc; returns argv unchanged when argv[0] is
+ * not an alias.
+ */
+static char **
+alias_expand(int *pargc, char **argv)
+{
+    const char *seen[MAXALIAS];	/* names expanded so far, to stop recursion */
+    int nseen = 0;
+    int i, j;
+
+    for (;;) {
+        int ai = argv[0] ? find_alias(argv[0]) : -1;
+        char *words[ALIAS_VAL_MAX / 2 + 1];
+        int nwords = 0;
+        char *buf, *p;
+        char **out;
+        int argc = *pargc;
+
+        if (ai < 0)
+            return argv;
+        for (j = 0; j < nseen; j++)
+            if (strcmp(seen[j], argv[0]) == 0)
+                return argv;	/* already expanded: stop */
+        if (nseen < MAXALIAS)
+            seen[nseen++] = aliases[ai].name;
+
+        /* split a private copy of the value on whitespace into words */
+        buf = arena_alloc(strlen(aliases[ai].value) + 1);
+        strcpy(buf, aliases[ai].value);
+        p = buf;
+        while (*p) {
+            while (*p == ' ' || *p == '\t')
+                *p++ = '\0';
+            if (*p == '\0')
+                break;
+            words[nwords++] = p;
+            while (*p && *p != ' ' && *p != '\t')
+                p++;
+        }
+        if (nwords == 0)
+            return argv;	/* an empty alias expands to nothing usable */
+
+        /* build words + argv[1..], NULL-terminated */
+        out = arena_alloc((size_t)(nwords + argc) * sizeof(*out));
+        for (i = 0; i < nwords; i++)
+            out[i] = words[i];
+        for (j = 1; j < argc; j++)
+            out[nwords + j - 1] = argv[j];
+        out[nwords + argc - 1] = NULL;
+        argv = out;
+        *pargc = nwords + argc - 1;
+    }
+}
+
+/*
  * test_unary - a unary test operator (op like "-f") on arg. Returns 1 true,
  * 0 false, -1 if op is not a unary operator.
  */
@@ -3859,6 +4004,56 @@ try_builtin(char *argv[])
             last_status = test_eval(n, a);
         }
         break;
+    case B_ALIAS: /* alias [name[=value] ...]: define or show aliases */
+        last_status = 0;
+        if (argv[1] == NULL) {
+            int i;
+
+            for (i = 0; i < nalias; i++)
+                print_alias(&aliases[i]);
+        } else {
+            char **a;
+
+            for (a = argv + 1; *a; a++) {
+                char *eq = strchr(*a, '=');
+
+                if (eq) {
+                    *eq = '\0';
+                    if (set_alias(*a, eq + 1) < 0) {
+                        fprintf(stderr, "alias: %s: cannot define\n", *a);
+                        last_status = 1;
+                    }
+                    *eq = '=';
+                } else {
+                    int i = find_alias(*a);
+
+                    if (i < 0) {
+                        fprintf(stderr, "alias: %s: not found\n", *a);
+                        last_status = 1;
+                    } else {
+                        print_alias(&aliases[i]);
+                    }
+                }
+            }
+        }
+        break;
+    case B_UNALIAS: /* unalias -a | name ...: remove aliases */
+        last_status = 0;
+        if (argv[1] && strcmp(argv[1], "-a") == 0) {
+            nalias = 0;
+        } else if (argv[1] == NULL) {
+            fprintf(stderr, "unalias: usage: unalias -a | name ...\n");
+            last_status = 1;
+        } else {
+            char **a;
+
+            for (a = argv + 1; *a; a++)
+                if (del_alias(*a) < 0) {
+                    fprintf(stderr, "unalias: %s: not found\n", *a);
+                    last_status = 1;
+                }
+        }
+        break;
     case B_COMMAND:
         /* `command NAME ...` is intercepted before here, in execute_tree, which
          * strips the word and runs the rest with no function lookup. Reaching
@@ -4279,6 +4474,11 @@ execute_tree(struct node *n, int forked_flag)
         int eargc = n->cmd.argc;
         char **eargv = expand_args(&eargc, n->cmd.argv);
         int nofunc = 0;
+
+        /* substitute an alias for the command word before anything resolves it,
+         * so an alias can name a builtin, a function or an external */
+        if (nalias > 0)
+            eargv = alias_expand(&eargc, eargv);
 
         /*
          * `command NAME ...` runs NAME as a builtin or external, never a shell
