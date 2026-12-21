@@ -71,9 +71,36 @@ printf '%s\n' \
     'true && echo yep' \
     ':' \
     'echo $?' \
-    'echo done # x' > "$run/in.txt"
+    'echo done # x' \
+    'test -z "" && echo yes' \
+    '[ abc = abc ] && echo yes' \
+    '[ abc != xyz ] && echo yes' \
+    '[ 3 -lt 10 ] && echo yes' \
+    '[ ! -z abc ] && echo yes' \
+    '[ a = b ]; echo $?' \
+    'echo x > tf.txt' \
+    '[ -f tf.txt ] && echo yes' \
+    '[ -e nofile ] || echo no' \
+    'set a b c' \
+    'shift' \
+    'echo $#' \
+    'printf '\''%s-%d\n'\'' hi 42' \
+    'alias al="echo hi"' \
+    'al' \
+    'alias al2="echo one"' \
+    'al2 two' \
+    'alias a1="echo A"' \
+    'alias b1="a1 B"' \
+    'b1 C' \
+    'alias sx="echo y"' \
+    'alias sx' \
+    'alias e1=echo' \
+    'e1 hi' \
+    'unalias e1' \
+    'echo ok2' > "$run/in.txt"
 
-want=$(printf '%s\n' hello\ world HI written one two '[nested]' HI 1 a b c ok yep 0 done)
+want=$(printf '%s\n' hello\ world HI written one two '[nested]' HI 1 a b c ok yep 0 done \
+    yes yes yes yes yes 1 yes no 2 hi-42 hi 'one two' 'A B C' 'alias sx=echo y' hi ok2)
 
 cat > "$conf" <<EOF
 [autoexec]
