@@ -177,8 +177,16 @@ Read a here-document up to a line matching
 .IR WORD .
 .SH BUILTINS
 .TP
-.B cd
-Change the working directory.
+.BI "cd " [dir]
+Change the working directory to
+.IR dir ,
+or to
+.B $HOME
+when no argument is given. Sets
+.BR $PWD .
+.TP
+.B pwd
+Print the working directory.
 .TP
 .B exit
 Leave the shell with the last status.
@@ -199,6 +207,45 @@ Return from the current function with status
 .TP
 .B local
 Declare variables in the current function's frame.
+.TP
+.BI "export " "NAME[=value] ..."
+Mark each name for the environment of spawned commands, assigning a value
+first when one is given.
+.TP
+.BI "unset " "NAME ..."
+Remove each shell variable and its export.
+.TP
+.BI "which " "NAME ..."
+Print, for each name, the path it runs as, or that it is a shell builtin or
+function. The exit status is non-zero if a name does not resolve.
+.TP
+.BI "type " "NAME ..."
+Report how each name resolves: a shell builtin, a shell function, or the path
+of an external command.
+.TP
+.BI "hash " "[\-r] [NAME ...]"
+With names, resolve and remember each for later lookups. With
+.B \-r
+forget all remembered lookups. With no argument, list them. A change to
+.B PATH
+clears the table.
+.TP
+.BI "command " "[\-v|\-V] NAME ..."
+Run
+.I NAME
+as a builtin or external command, bypassing a shell function of the same name.
+.B \-v
+reports how the name resolves,
+.B \-V
+does so verbosely, neither running it.
+.TP
+.BI "getopts " "optstring name [arg ...]"
+Parse one option from the arguments (or the positional parameters) into
+.IR name ,
+with any value in
+.BR OPTARG ,
+advancing
+.BR OPTIND .
 .TP
 .B kill
 Terminate a child the shell started, by its handle. This is a built-in only on

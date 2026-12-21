@@ -86,7 +86,9 @@
  * - Control flow (if/elif/else/fi, while/do/done, until/do/done,
  *   for/in/do/done, case/esac)
  * - Functions (NAME() { list; })
- * - Built-ins true, false and : for a status without a program
+ * - Built-ins: cd, pwd, export, unset, set, true, false, :, break, continue,
+ *   return, local, which, type, hash, command, getopts (and kill where the
+ *   platform supports it)
  * - export NAME[=value] to pass a variable to child processes
  * - Comments (# to end of line) in command position
  * - && / || short-circuit lists
@@ -126,10 +128,11 @@
  *     for the call's arguments and a local-variable frame per call
  * [x] variables, both global and local (the `local` built-in declares names in
  *     the current function frame)
- * [ ] remaining built-ins: eval, exec, dot (.), test/[
- *     (break, continue, return, local, export, set, true, false and : are
- *     done; kill is a built-in only where the platform defines PORT_HAVE_KILL,
- *     otherwise it resolves as an external command)
+ * [ ] remaining built-ins: eval, exec, dot (.), test/[, read, shift, printf
+ *     (cd, pwd, export, unset, set, which, type, hash, command, getopts, break,
+ *     continue, return, local, true, false and : are done; kill is a built-in
+ *     only where the platform defines PORT_HAVE_KILL, otherwise it resolves as
+ *     an external command)
  *
  * References
  * ----------
@@ -329,6 +332,7 @@ enum builtin {
     B_TYPE,
     B_HASH,
     B_COMMAND,
+    B_GETOPTS,
 #ifdef PORT_HAVE_KILL
     B_KILL,
 #endif
@@ -423,6 +427,7 @@ static const char * const builtin_list[] = {
     [B_TYPE] = "type",
     [B_HASH] = "hash",
     [B_COMMAND] = "command",
+    [B_GETOPTS] = "getopts",
 #ifdef PORT_HAVE_KILL
     [B_KILL] = "kill",
 #endif
@@ -2832,6 +2837,13 @@ lookup_builtin(const char *cmd)
  * repeated lookup skips the PATH walk, the cache the hash builtin manages. A
  * name with a slash is never cached, since it names its own path. The table is
  * small and fixed; when it is full a new name simply goes uncached.
+ *
+ * NHASH and HASHPATH are kept deliberately small: the table is static, and a
+ * freestanding port maps the image into a fixed window and zero-fills the rest
+ * as bss, so a large static can push the image past that window (see
+ * PORTING.md). The cost is that a resolved path longer than HASHPATH (a deep
+ * PATH entry) is not cached and gets walked again each lookup, a quiet miss on
+ * a hosted system and a non-issue on the tiny ones the cap is sized for.
  */
 #define NHASH 16
 #define HASHPATH 256			/* a longer resolved path just goes uncached */
@@ -2994,6 +3006,166 @@ command_describe(int verbose, char **names)
             last_status = 1;	/* -v prints nothing for a name not found */
         }
     }
+}
+
+/*
+ * getopts - the POSIX option parser, for a script that reads its own flags.
+ *
+ * Each call returns the next option of the arguments into the named variable,
+ * with its value, when it takes one, in OPTARG, and advances OPTIND over what it
+ * consumed. A letter in optstring followed by ':' takes an argument; a leading
+ * ':' in optstring turns on silent error reporting. Options group behind one
+ * '-', so -ab is -a then -b; the position within such a group is kept between
+ * calls and reset when a script sets OPTIND back to 1. With no arguments after
+ * the variable name it reads the positional parameters. Returns 0 while an
+ * option is found (an error one included), 1 when the options are exhausted.
+ */
+static int go_optpos = 1;	/* index of the next option char in the current arg */
+static int go_optind_seen;	/* the OPTIND we left, to spot a script's reset */
+static char **go_args_base;	/* the positional array last scanned */
+static int go_nargs_seen;	/* its count, to spot a `set --` between calls */
+
+static void
+getopts_err(const char *what, int c)
+{
+    char msg[64];
+    int n = snprintf(msg, sizeof msg, "jsh: %s -- %c\n", what, c);
+
+    if (n > 0)
+        full_write(STDERR_FILENO, msg, (size_t)n);
+}
+
+static int
+sh_getopts(char **argv)
+{
+    const char *optstring = argv[1], *name = argv[2], *v, *t;
+    char **args;
+    int nargs, optind, silent, optc;
+    char val[2], numbuf[16];
+
+    if (optstring == NULL || name == NULL) {
+        static const char u[] = "usage: getopts optstring name [arg ...]\n";
+        full_write(STDERR_FILENO, u, sizeof u - 1);
+        return 2;
+    }
+    silent = (optstring[0] == ':');
+
+    if (argv[3] != NULL) {		/* parse the given args */
+        args = argv + 3;
+        for (nargs = 0; args[nargs]; nargs++)
+            ;
+    } else {				/* else the positional parameters */
+        args = pos_params;
+        nargs = pos_nparams;
+        /* `set --` builds a fresh array: a changed base or count means a new
+         * set of parameters, so restart even when OPTIND still reads 1 from a
+         * partly consumed group. The explicit-args form above is re-expanded
+         * each call, so it is deliberately not compared this way. */
+        if (args != go_args_base || nargs != go_nargs_seen)
+            go_optpos = 1;
+        go_args_base = args;
+        go_nargs_seen = nargs;
+    }
+
+    v = get_var("OPTIND");
+    optind = v ? atoi(v) : 1;
+    if (optind < 1)
+        optind = 1;
+    if (optind != go_optind_seen)	/* a reset (OPTIND=1) restarts the group */
+        go_optpos = 1;
+
+    val[1] = '\0';
+    for (;;) {
+        const char *arg;
+        const char *spec = NULL;
+
+        if (optind - 1 >= nargs)
+            goto nomore;
+        arg = args[optind - 1];
+        if (go_optpos == 1) {
+            if (arg[0] != '-' || arg[1] == '\0')
+                goto nomore;		/* a non-option, or a lone "-" */
+            if (arg[1] == '-' && arg[2] == '\0') {
+                optind++;		/* step over "--" and stop */
+                goto nomore;
+            }
+        }
+        optc = (unsigned char)arg[go_optpos];
+
+        for (t = optstring + (silent ? 1 : 0); *t; t++) {
+            if (*t == ':')
+                continue;
+            if ((unsigned char)*t == optc) {
+                spec = t;
+                break;
+            }
+        }
+        if (spec == NULL) {			/* an option not in optstring */
+            val[0] = '?';
+            set_var(name, val);
+            if (silent) {
+                val[0] = (char)optc;
+                set_var("OPTARG", val);
+            } else {
+                getopts_err("illegal option", optc);
+                del_var("OPTARG");
+            }
+            if (arg[++go_optpos] == '\0') {
+                optind++;
+                go_optpos = 1;
+            }
+            goto found;
+        }
+        if (spec[1] == ':') {			/* the option wants an argument */
+            if (arg[go_optpos + 1] != '\0') {	/* attached to this arg */
+                set_var("OPTARG", &arg[go_optpos + 1]);
+                optind++;
+                go_optpos = 1;
+            } else if (optind < nargs) {	/* taken from the next arg */
+                set_var("OPTARG", args[optind]);
+                optind += 2;
+                go_optpos = 1;
+            } else {				/* none left to take */
+                if (silent) {
+                    val[0] = ':';
+                    set_var(name, val);
+                    val[0] = (char)optc;
+                    set_var("OPTARG", val);
+                } else {
+                    getopts_err("option requires an argument", optc);
+                    val[0] = '?';
+                    set_var(name, val);
+                    del_var("OPTARG");
+                }
+                optind++;
+                go_optpos = 1;
+                goto found;
+            }
+            val[0] = (char)optc;
+            set_var(name, val);
+            goto found;
+        }
+        val[0] = (char)optc;			/* a plain flag, no argument */
+        set_var(name, val);
+        del_var("OPTARG");			/* it carries no argument */
+        if (arg[++go_optpos] == '\0') {
+            optind++;
+            go_optpos = 1;
+        }
+        goto found;
+    }
+
+found:
+    snprintf(numbuf, sizeof numbuf, "%d", optind);
+    set_var("OPTIND", numbuf);
+    go_optind_seen = optind;
+    return 0;
+
+nomore:
+    snprintf(numbuf, sizeof numbuf, "%d", optind);
+    set_var("OPTIND", numbuf);
+    go_optind_seen = optind;
+    return 1;
 }
 
 static int
@@ -3255,6 +3427,9 @@ try_builtin(char *argv[])
         break;
     case B_COLON:
         last_status = 0;
+        break;
+    case B_GETOPTS: /* getopts optstring name [arg ...]: parse one option */
+        last_status = sh_getopts(argv);
         break;
     case B_COMMAND:
         /* `command NAME ...` is intercepted before here, in execute_tree, which
