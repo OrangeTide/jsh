@@ -72,6 +72,28 @@ port_can_exec(const char *path)
     memcpy(buf + len, ".com", 5);
     return access(buf, 0) == 0;
 }
+
+int
+port_filestat(const char *path)
+{
+    struct stat st;
+    int f;
+
+    if (stat(path, &st) != 0)
+        return 0;
+    f = PORT_F_EXIST;
+    /* DOS has no execute bit; a regular file is runnable, so mark it. */
+    if (st.st_mode & S_IFREG)
+        f |= PORT_F_REG | PORT_F_EXEC;
+    if (st.st_mode & S_IFDIR)
+        f |= PORT_F_DIR;
+    if (access(path, 4) == 0)
+        f |= PORT_F_READ;
+    if (access(path, 2) == 0)
+        f |= PORT_F_WRITE;
+    return f;
+}
+
 char **port_environ(void)                          { return environ; }
 int   port_chdir(const char *path)                 { return chdir(path); }
 char *port_getcwd(char *buf, int cap)              { return getcwd(buf, cap); }

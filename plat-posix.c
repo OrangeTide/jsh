@@ -92,6 +92,28 @@ port_can_exec(const char *path)
         return 0;
     return access(path, X_OK) == 0;
 }
+
+int
+port_filestat(const char *path)
+{
+    struct stat st;
+    int f;
+
+    if (stat(path, &st) != 0)
+        return 0;
+    f = PORT_F_EXIST;
+    if (S_ISREG(st.st_mode))
+        f |= PORT_F_REG;
+    if (S_ISDIR(st.st_mode))
+        f |= PORT_F_DIR;
+    if (access(path, R_OK) == 0)
+        f |= PORT_F_READ;
+    if (access(path, W_OK) == 0)
+        f |= PORT_F_WRITE;
+    if (access(path, X_OK) == 0)
+        f |= PORT_F_EXEC;
+    return f;
+}
 char **port_environ(void)                           { return environ; }
 int   port_chdir(const char *path)                  { return chdir(path); }
 char *port_getcwd(char *buf, int cap)               { return getcwd(buf, (size_t)cap); }

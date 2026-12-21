@@ -53,6 +53,28 @@ void port_term_restore(void) { }
 
 int   port_getpid(void)                            { return _getpid(); }
 int   port_can_exec(const char *path)              { return _access(path, 0) == 0; }
+
+int
+port_filestat(const char *path)
+{
+    struct _stat st;
+    int f;
+
+    if (_stat(path, &st) != 0)
+        return 0;
+    f = PORT_F_EXIST;
+    /* Windows has no execute bit; a regular file is runnable, so mark it. */
+    if (st.st_mode & _S_IFREG)
+        f |= PORT_F_REG | PORT_F_EXEC;
+    if (st.st_mode & _S_IFDIR)
+        f |= PORT_F_DIR;
+    if (_access(path, 4) == 0)
+        f |= PORT_F_READ;
+    if (_access(path, 2) == 0)
+        f |= PORT_F_WRITE;
+    return f;
+}
+
 char **port_environ(void)                          { return _environ; }
 int   port_chdir(const char *path)                 { return _chdir(path); }
 char *port_getcwd(char *buf, int cap)              { return _getcwd(buf, cap); }

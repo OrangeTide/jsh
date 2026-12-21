@@ -62,6 +62,8 @@ char *port_getcwd(char *buf, int cap) { (void)buf; (void)cap; return nil; }
 /* JOS has no execute-permission test, so which/type/command -v report a name
  * as not found rather than guess. Wire this to a real check if JOS gains one. */
 int   port_can_exec(const char *path)                { (void)path; return 0; }
+/* No stat either, so every file test (-e, -f, -d, ...) is false here. */
+int   port_filestat(const char *path)                { (void)path; return 0; }
 char **port_environ(void)                            { static char *empty[1] = { nil }; return empty; }
 
 /*************************************************************************

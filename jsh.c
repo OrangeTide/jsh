@@ -336,6 +336,8 @@ enum builtin {
     B_SHIFT,
     B_READ,
     B_PRINTF,
+    B_TEST,
+    B_BRACKET,
 #ifdef PORT_HAVE_KILL
     B_KILL,
 #endif
@@ -435,6 +437,8 @@ static const char * const builtin_list[] = {
     [B_SHIFT] = "shift",
     [B_READ] = "read",
     [B_PRINTF] = "printf",
+    [B_TEST] = "test",
+    [B_BRACKET] = "[",
 #ifdef PORT_HAVE_KILL
     [B_KILL] = "kill",
 #endif
@@ -444,8 +448,6 @@ static const char * const builtin_list[] = {
  * [B_DOT] = ".",
  * [B_EVAL] = "eval",
  * [B_EXEC] = "exec",
- * [B_TEST] = "test",
- * [B_BRACKET] = "[", // but not bash's "[[" syntax
  */
 };
 static char linebuf[MAXLINE];
@@ -3165,6 +3167,95 @@ command_describe(int verbose, char **names)
 }
 
 /*
+ * test_unary - a unary test operator (op like "-f") on arg. Returns 1 true,
+ * 0 false, -1 if op is not a unary operator.
+ */
+static int
+test_unary(const char *op, const char *arg)
+{
+    if (op[0] != '-' || op[1] == '\0' || op[2] != '\0')
+        return -1;
+    switch (op[1]) {
+    case 'z': return arg[0] == '\0';
+    case 'n': return arg[0] != '\0';
+    case 'e': return (port_filestat(arg) & PORT_F_EXIST) != 0;
+    case 'f': return (port_filestat(arg) & PORT_F_REG) != 0;
+    case 'd': return (port_filestat(arg) & PORT_F_DIR) != 0;
+    case 'r': return (port_filestat(arg) & PORT_F_READ) != 0;
+    case 'w': return (port_filestat(arg) & PORT_F_WRITE) != 0;
+    case 'x': return (port_filestat(arg) & PORT_F_EXEC) != 0;
+    default:  return -1;
+    }
+}
+
+/*
+ * test_binary - a binary test operator on l and r. The string operators are =,
+ * == and !=; the integer ones are -eq -ne -lt -le -gt -ge. Returns 1 true,
+ * 0 false, -1 if op is not a binary operator.
+ */
+static int
+test_binary(const char *l, const char *op, const char *r)
+{
+    if (strcmp(op, "=") == 0 || strcmp(op, "==") == 0)
+        return strcmp(l, r) == 0;
+    if (strcmp(op, "!=") == 0)
+        return strcmp(l, r) != 0;
+    if (strcmp(op, "-eq") == 0) return atol(l) == atol(r);
+    if (strcmp(op, "-ne") == 0) return atol(l) != atol(r);
+    if (strcmp(op, "-lt") == 0) return atol(l) <  atol(r);
+    if (strcmp(op, "-le") == 0) return atol(l) <= atol(r);
+    if (strcmp(op, "-gt") == 0) return atol(l) >  atol(r);
+    if (strcmp(op, "-ge") == 0) return atol(l) >= atol(r);
+    return -1;
+}
+
+/*
+ * test_eval - evaluate the operands a[0..n-1] by the POSIX test rules for up to
+ * four operands, including "!" negation and "( expr )" grouping. Returns 0 for
+ * true, 1 for false, 2 on a syntax error (mapping straight to an exit status).
+ */
+static int
+test_eval(int n, char **a)
+{
+    int r;
+
+    switch (n) {
+    case 0:
+        return 1;			/* no expression is false */
+    case 1:
+        return a[0][0] != '\0' ? 0 : 1;	/* a non-empty string is true */
+    case 2:
+        if (strcmp(a[0], "!") == 0) {
+            r = test_eval(1, a + 1);
+            return r == 2 ? 2 : !r;
+        }
+        r = test_unary(a[0], a[1]);
+        return r < 0 ? 2 : !r;
+    case 3:
+        r = test_binary(a[0], a[1], a[2]);
+        if (r >= 0)
+            return !r;
+        if (strcmp(a[0], "!") == 0) {
+            r = test_eval(2, a + 1);
+            return r == 2 ? 2 : !r;
+        }
+        if (strcmp(a[0], "(") == 0 && strcmp(a[2], ")") == 0)
+            return test_eval(1, a + 1);
+        return 2;
+    case 4:
+        if (strcmp(a[0], "!") == 0) {
+            r = test_eval(3, a + 1);
+            return r == 2 ? 2 : !r;
+        }
+        if (strcmp(a[0], "(") == 0 && strcmp(a[3], ")") == 0)
+            return test_eval(2, a + 1);
+        return 2;
+    default:
+        return 2;			/* more than four operands: unsupported */
+    }
+}
+
+/*
  * printf_fmt - run the format once, pulling arguments from argv at *ai and
  * writing to stdout. Handles the \n \t \r \\ \a \b \f \v \0 escapes and the
  * %s %d %i %o %x %X %c conversions and %%; a missing argument reads as "" or 0.
@@ -3747,6 +3838,25 @@ try_builtin(char *argv[])
                 pos_nparams -= nsh;
                 last_status = 0;
             }
+        }
+        break;
+    case B_TEST:    /* test EXPR: evaluate a conditional expression */
+    case B_BRACKET: /* [ EXPR ]: test with a closing bracket */
+        {
+            int n = 0;
+            char **a = argv + 1;
+
+            while (a[n])
+                n++;
+            if (id == B_BRACKET) {
+                if (n == 0 || strcmp(a[n - 1], "]") != 0) {
+                    fprintf(stderr, "[: missing ']'\n");
+                    last_status = 2;
+                    break;
+                }
+                n--;		/* drop the closing bracket */
+            }
+            last_status = test_eval(n, a);
         }
         break;
     case B_COMMAND:

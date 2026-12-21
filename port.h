@@ -137,6 +137,17 @@ int   port_getpid(void);                              /* for $$ */
  * 0; those builtins then report the name as not found rather than guess. */
 int   port_can_exec(const char *path);
 
+/* File predicates for the test builtin. Return a bitmask of the PORT_F_* bits
+ * true of path, or 0 when it does not exist or cannot be examined (so a port
+ * that cannot stat leaves every file test false). */
+#define PORT_F_EXIST 0x01
+#define PORT_F_REG   0x02      /* a regular file */
+#define PORT_F_DIR   0x04      /* a directory */
+#define PORT_F_READ  0x08      /* readable */
+#define PORT_F_WRITE 0x10      /* writable */
+#define PORT_F_EXEC  0x20      /* executable */
+int   port_filestat(const char *path);
+
 /* The inherited environment at startup, NULL-terminated "NAME=VALUE" strings.
  * jsh copies it into its own variables once (import_environ) and thereafter
  * owns the environment it hands to children (see port_spawn / port_child_exec),

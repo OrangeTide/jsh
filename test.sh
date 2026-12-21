@@ -208,6 +208,19 @@ check 'pwd cd relative'  'cd /; cd tmp; echo $PWD'       '/tmp'
 check 'pwd cd dot'       'cd /tmp; cd .; echo $PWD'      '/tmp'
 check 'pwd cd dotdot'    'cd /tmp; cd ..; echo $PWD'     '/'
 
+check 'test empty'       'test -z "" && echo yes'            'yes'
+check 'test nonempty'    'test -n abc && echo yes'           'yes'
+check 'test streq'       '[ abc = abc ] && echo yes'         'yes'
+check 'test strne'       '[ abc != xyz ] && echo yes'        'yes'
+check 'test one arg'     '[ x ] && echo yes'                 'yes'
+check 'test negate'      '[ ! -z abc ] && echo yes'          'yes'
+check 'test int lt'      '[ 3 -lt 10 ] && echo yes'          'yes'
+check 'test int ge'      '[ 10 -ge 10 ] && echo yes'         'yes'
+check 'test file'        '[ -f jsh.c ] && echo yes'          'yes'
+check 'test noent'       '[ -e no_such ] || echo no'         'no'
+check 'test false stat'  '[ a = b ]; echo $?'                '1'
+check 'test paren'       '[ "(" -n abc ")" ] && echo yes'    'yes'
+
 # --version prints "jsh <version>" from the @version line and exits
 want="jsh $(sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' jsh.c)"
 got=$("$jsh" --version)
