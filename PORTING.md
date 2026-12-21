@@ -280,3 +280,30 @@ in `jsh.c`: a pipeline runs stage by stage through temporary files, and a
   the test drives jsh with `jsh.exe < in.txt > out.txt` and reads the output
   file back. `dos4gw.exe` must sit in the run directory; the SDL dummy
   video/audio drivers let dosbox run without an X display.
+
+### DOS 16-bit (`plat-dos16.c`) -- built with ia16-elf-gcc, not run here
+
+The same spawn model as `plat-dos.c` (`PORT_INHERIT_FDS` and `PORT_SERIAL`), but
+real-mode 16-bit, built with `ia16-elf-gcc` against its newlib plus libi86.
+`make port-dos16` links an MZ `.exe`; there is no `test-dos16` yet, so it is
+build-verified like the JOS port, not run. The seam body is almost identical to
+the 32-bit port; the differences are all in the toolchain:
+
+- Build small model (`-mcmodel=small`): separate 64 KB code and data segments.
+  The code must fit the code segment, which it does only at `-Os`; at `-O2` the
+  linker reports `relocation truncated to fit`. The Makefile puts `-Os` in
+  `FLAGS_dos16`, and the `port-%` rule places `$(FLAGS_$*)` after `$(CFLAGS)` so
+  a plat's own optimization level wins over the default `-O2`. The static data
+  (arena, alias table, hash cache) is most of the 64 KB data segment, leaving
+  roughly 20 KB for the heap and stack; shrink those statics for more room.
+- `$(( ))` arithmetic is `int`, so it is 16-bit here: values are limited to the
+  -32768..32767 range. Widen the arith type to `long` if that matters.
+- The child spawn is libi86's `spawnvpe(P_WAIT, ...)`, linked with `-li86`,
+  used exactly as the Open Watcom port uses its own. The `.exe` retry and the
+  append `lseek` are the same.
+- No binary/text mode is set. ia16 newlib does no CR/LF translation on DOS
+  (`O_BINARY` is `0x10000`, which does not fit a 16-bit `int`, and there is no
+  `setmode`), so `port_init` is empty and `open` passes no `O_BINARY`. The
+  cooked reader's stray-CR handling covers a CRLF script either way.
+- Not yet run against a real DOS image or dosbox; the seam is a faithful
+  translation of the 32-bit port, proven only to compile and link.

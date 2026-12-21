@@ -41,6 +41,16 @@ FLAGS_dos    ?= -b dos4g -I$(WATCOM)/h -Wl,"op stub=$(WATCOM)/binw/wstub.exe" \
 OUT_dos      ?= jsh-dos.exe
 TEST_dos     ?= test-dos.sh
 
+# --- DOS (16-bit): spawn model, inherited fds, serial. ia16-elf-gcc, real mode.
+#     Needs ia16-elf-gcc on PATH. The small memory model gives a 64 KB code and
+#     a 64 KB data segment; -li86 supplies the DOS _spawn* family. The code must
+#     fit the 64 KB code segment, so it needs -Os (it overflows at -O2). Not run
+#     here. ---
+CC_dos16     ?= ia16-elf-gcc
+FLAGS_dos16  ?= -mcmodel=small -Os -DPORT_INHERIT_FDS -DPORT_SERIAL
+OUT_dos16    ?= jsh-dos16.exe
+LIBS_dos16   ?= -li86
+
 # --- skjegg: spawn model, explicit fd map. Builds in the skjegg tree only. ---
 CC_skjegg    ?= cc
 FLAGS_skjegg ?= -DPORT_HAVE_KILL
@@ -58,7 +68,7 @@ HDR = port.h
 VERSION := $(shell sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' $(SRC))
 
 DISTFILES = jsh.c port.h plat-posix.c plat-jos.c plat-skjegg.c plat-win32.c \
-            plat-dos.c Makefile README.md PORTING.md NEWS jsh.1 \
+            plat-dos.c plat-dos16.c Makefile README.md PORTING.md NEWS jsh.1 \
             test.sh test-win32.sh test-dos.sh
 DISTNAME  = jsh-$(VERSION)
 
@@ -67,7 +77,7 @@ all: port-posix
 # Build any platform. $(CC_$*) and friends resolve the stem (posix, win32, ...)
 # to that platform's variables.
 port-%: $(SRC) plat-%.c $(HDR)
-	$(CC_$*) $(CSTD) $(FLAGS_$*) $(CFLAGS) -o $(OUT_$*) $(SRC) plat-$*.c
+	$(CC_$*) $(CSTD) $(CFLAGS) $(FLAGS_$*) -o $(OUT_$*) $(SRC) plat-$*.c $(LIBS_$*)
 
 # Build and test any platform that has a test script.
 test-%: port-%
@@ -111,6 +121,6 @@ uninstall:
 
 clean:
 	rm -f $(OUT_posix) $(OUT_win32) $(OUT_jos) $(OUT_skjegg) $(OUT_dos) \
-	      $(DISTNAME).tar.gz
+	      $(OUT_dos16) $(DISTNAME).tar.gz
 
 .PHONY: all test version release-check dist install uninstall clean
