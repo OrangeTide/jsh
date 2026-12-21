@@ -2955,6 +2955,47 @@ which_path(const char *name, char *buf, int cap)
     return 0;
 }
 
+/*
+ * command_describe - the -v and -V reporting of the command builtin.
+ *
+ * For each name, -v prints the bare name for a builtin or function and the
+ * resolved path for an external, and nothing for a name that does not resolve,
+ * leaving a non-zero status. -V (verbose) phrases each as a kind, the way type
+ * does. Sets last_status: 0 when every name resolved, 1 when one did not.
+ */
+static void
+command_describe(int verbose, char **names)
+{
+    char path[MAXLINE];
+    int i;
+
+    last_status = 0;
+    for (i = 0; names[i]; i++) {
+        const char *nm = names[i];
+
+        if (lookup_builtin(nm) >= 0) {
+            if (verbose)
+                printf("%s is a shell builtin\n", nm);
+            else
+                puts(nm);
+        } else if (findfunc(nm) != NULL) {
+            if (verbose)
+                printf("%s is a shell function\n", nm);
+            else
+                puts(nm);
+        } else if (which_path(nm, path, sizeof path)) {
+            if (verbose)
+                printf("%s is %s\n", nm, path);
+            else
+                puts(path);
+        } else {
+            if (verbose)
+                printf("%s: not found\n", nm);
+            last_status = 1;	/* -v prints nothing for a name not found */
+        }
+    }
+}
+
 static int
 try_builtin(char *argv[])
 {
@@ -3641,6 +3682,17 @@ execute_tree(struct node *n, int forked_flag)
             eargv++;
             eargc--;
             nofunc = 1;
+        }
+
+        /*
+         * `command -v NAME` reports how each name resolves rather than running
+         * it: a path for an external, the name for a builtin or function. -V is
+         * the verbose form. Both report and return without running anything.
+         */
+        if (nofunc && eargv[0] &&
+            (strcmp(eargv[0], "-v") == 0 || strcmp(eargv[0], "-V") == 0)) {
+            command_describe(eargv[0][1] == 'V', eargv + 1);
+            return last_status;
         }
 
         /* try built-in commands: exit, cd, ... A builtin reports its outcome
