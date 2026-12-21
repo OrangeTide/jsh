@@ -49,6 +49,7 @@ TEST_dos     ?= test-dos.sh
 CC_dos16     ?= ia16-elf-gcc
 FLAGS_dos16  ?= -mcmodel=small -Os -DPORT_INHERIT_FDS -DPORT_SERIAL
 OUT_dos16    ?= jsh-dos16.exe
+TEST_dos16   ?= test-dos16.sh
 LIBS_dos16   ?= -li86
 
 # --- skjegg: spawn model, explicit fd map. Builds in the skjegg tree only. ---
@@ -69,7 +70,7 @@ VERSION := $(shell sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' 
 
 DISTFILES = jsh.c port.h plat-posix.c plat-jos.c plat-skjegg.c plat-win32.c \
             plat-dos.c plat-dos16.c Makefile README.md PORTING.md NEWS jsh.1 \
-            test.sh test-win32.sh test-dos.sh
+            test.sh test-win32.sh test-dos.sh test-dos16.sh
 DISTNAME  = jsh-$(VERSION)
 
 all: port-posix

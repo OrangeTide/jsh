@@ -30,8 +30,8 @@ Unreleased
   input returns -1 and keeps the byte-at-a-time path.
 - Added a 16-bit real-mode DOS port (plat-dos16.c), built with ia16-elf-gcc in
   the small memory model. It shares the spawn-and-serial model of the 32-bit
-  Open Watcom port. `make port-dos16` links an MZ executable; it is
-  build-verified here, not yet run under DOS.
+  Open Watcom port. `make port-dos16` links an MZ executable, and
+  `make test-dos16` runs the smoke test under dosbox.
 - Fixed output ordering on the spawn-model ports (Win32, DOS): the shell now
   flushes its own buffered output before it launches an external command, so a
   builtin's output (from printf, or alias listing a definition) no longer trails

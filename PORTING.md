@@ -281,13 +281,14 @@ in `jsh.c`: a pipeline runs stage by stage through temporary files, and a
   file back. `dos4gw.exe` must sit in the run directory; the SDL dummy
   video/audio drivers let dosbox run without an X display.
 
-### DOS 16-bit (`plat-dos16.c`) -- built with ia16-elf-gcc, not run here
+### DOS 16-bit (`plat-dos16.c`) -- built with ia16-elf-gcc, run under dosbox
 
 The same spawn model as `plat-dos.c` (`PORT_INHERIT_FDS` and `PORT_SERIAL`), but
 real-mode 16-bit, built with `ia16-elf-gcc` against its newlib plus libi86.
-`make port-dos16` links an MZ `.exe`; there is no `test-dos16` yet, so it is
-build-verified like the JOS port, not run. The seam body is almost identical to
-the 32-bit port; the differences are all in the toolchain:
+`make port-dos16` links an MZ `.exe`, and `make test-dos16` runs the smoke test
+under dosbox (`test-dos16.sh`, the real-mode counterpart of `test-dos.sh`). The
+seam body is almost identical to the 32-bit port; the differences are all in the
+toolchain:
 
 - Build small model (`-mcmodel=small`): separate 64 KB code and data segments.
   The code must fit the code segment, which it does only at `-Os`; at `-O2` the
@@ -305,5 +306,6 @@ the 32-bit port; the differences are all in the toolchain:
   (`O_BINARY` is `0x10000`, which does not fit a 16-bit `int`, and there is no
   `setmode`), so `port_init` is empty and `open` passes no `O_BINARY`. The
   cooked reader's stray-CR handling covers a CRLF script either way.
-- Not yet run against a real DOS image or dosbox; the seam is a faithful
-  translation of the 32-bit port, proven only to compile and link.
+- Run under dosbox by `make test-dos16`, which drives the shell with a script
+  fed in by DOS redirection and a tiny ia16-built applet tool (echo, cat, upper,
+  penv). The same smoke suite as the 32-bit DOS test passes.
