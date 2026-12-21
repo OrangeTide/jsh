@@ -327,6 +327,7 @@ enum builtin {
     B_UNSET,
     B_WHICH,
     B_TYPE,
+    B_HASH,
 #ifdef PORT_HAVE_KILL
     B_KILL,
 #endif
@@ -400,6 +401,7 @@ static port_handle spawn_stage(struct node *stage, const int base[3]);
 static int execute_tree(struct node *n, int forked_flag);
 static void set_pwd(void);
 static void import_environ(void);
+static void hash_clear(void);
 static struct var_frame var_frame_global, *var_frame_head = &var_frame_global;
 
 /*****************************************************************************
@@ -418,6 +420,7 @@ static const char * const builtin_list[] = {
     [B_UNSET] = "unset",
     [B_WHICH] = "which",
     [B_TYPE] = "type",
+    [B_HASH] = "hash",
 #ifdef PORT_HAVE_KILL
     [B_KILL] = "kill",
 #endif
@@ -2092,6 +2095,9 @@ set_var(const char *var, const char *value)
      * assignment must update it. */
     if (port_getenv(var) != NULL)
         port_setenv(var, value);
+    /* A new PATH invalidates every remembered lookup. */
+    if (strcmp(var, "PATH") == 0)
+        hash_clear();
 }
 
 /*
@@ -2820,17 +2826,90 @@ lookup_builtin(const char *cmd)
 }
 
 /*
+ * Remembered command lookups. A bare name's resolved path is kept here so a
+ * repeated lookup skips the PATH walk, the cache the hash builtin manages. A
+ * name with a slash is never cached, since it names its own path. The table is
+ * small and fixed; when it is full a new name simply goes uncached.
+ */
+#define NHASH 16
+#define HASHPATH 256			/* a longer resolved path just goes uncached */
+static struct {
+    char used;
+    char name[MAXVARNAME];
+    char path[HASHPATH];
+} hashtab[NHASH];
+
+/* Set only while the hash builtin resolves a name, so a plain lookup for which,
+ * type or command -v does not quietly fill the table behind the user's back. */
+static int which_remember;
+
+static const char *
+hash_find(const char *name)
+{
+    int i;
+
+    for (i = 0; i < NHASH; i++)
+        if (hashtab[i].used && strcmp(hashtab[i].name, name) == 0)
+            return hashtab[i].path;
+    return NULL;
+}
+
+static void
+hash_remove(const char *name)
+{
+    int i;
+
+    for (i = 0; i < NHASH; i++)
+        if (hashtab[i].used && strcmp(hashtab[i].name, name) == 0)
+            hashtab[i].used = 0;
+}
+
+static void
+hash_store(const char *name, const char *path)
+{
+    int i, slot = -1;
+
+    if ((int)strlen(name) >= MAXVARNAME || (int)strlen(path) >= HASHPATH)
+        return;
+    for (i = 0; i < NHASH; i++) {
+        if (hashtab[i].used && strcmp(hashtab[i].name, name) == 0) {
+            slot = i;
+            break;
+        }
+        if (slot < 0 && !hashtab[i].used)
+            slot = i;
+    }
+    if (slot < 0)
+        return;				/* table full: leave this name uncached */
+    hashtab[slot].used = 1;
+    memcpy(hashtab[slot].name, name, strlen(name) + 1);
+    memcpy(hashtab[slot].path, path, strlen(path) + 1);
+}
+
+static void
+hash_clear(void)
+{
+    int i;
+
+    for (i = 0; i < NHASH; i++)
+        hashtab[i].used = 0;
+}
+
+/*
  * which_path - find where a command name resolves as an external, for which.
  *
  * A name with a slash is a path, tested as given. A bare name is searched along
  * PATH the way a spawn resolves it: each entry joined to the name and offered to
- * port_can_exec, the first that runs winning. The resolved path is written into
- * buf (cap bytes). Returns 1 and fills buf on a hit, 0 on none.
+ * port_can_exec, the first that runs winning. A hashed name returns from the
+ * table without a PATH walk; a walked name is cached only while which_remember
+ * is set (the hash builtin), so a plain which/type query does not fill it. The
+ * resolved path is written into buf (cap bytes). Returns 1 and fills buf on a
+ * hit, 0 on none.
  */
 static int
 which_path(const char *name, char *buf, int cap)
 {
-    const char *path, *p, *q, *s;
+    const char *path, *p, *q, *s, *hit;
     int n;
 
     if (strchr(name, '/')) {
@@ -2838,6 +2917,12 @@ which_path(const char *name, char *buf, int cap)
             buf[n++] = *s;
         buf[n] = '\0';
         return port_can_exec(buf);
+    }
+    if ((hit = hash_find(name)) != NULL) {
+        for (n = 0; hit[n] && n < cap - 1; n++)
+            buf[n] = hit[n];
+        buf[n] = '\0';
+        return 1;
     }
     path = get_var("PATH");
     if (path == NULL)
@@ -2858,8 +2943,11 @@ which_path(const char *name, char *buf, int cap)
         for (s = name; *s && n < cap - 1; s++)
             buf[n++] = *s;
         buf[n] = '\0';
-        if (port_can_exec(buf))
+        if (port_can_exec(buf)) {
+            if (which_remember)
+                hash_store(name, buf);	/* remember the lookup */
             return 1;
+        }
         p = (*q == ':') ? q + 1 : q;
     }
     return 0;
@@ -3051,6 +3139,39 @@ try_builtin(char *argv[])
                     printf("%s: not found\n", argv[i]);
                     last_status = 1;
                 }
+            }
+        }
+        break;
+    case B_HASH: /* hash [-r] [name ...]: cache or show command lookups */
+        {
+            char path[MAXLINE];
+            int i;
+
+            last_status = 0;
+            if (argv[1] == NULL) {
+                /* No argument lists the remembered lookups. */
+                int any = 0;
+
+                for (i = 0; i < NHASH; i++)
+                    if (hashtab[i].used) {
+                        printf("%s\t%s\n", hashtab[i].name, hashtab[i].path);
+                        any = 1;
+                    }
+                if (!any)
+                    puts("hash: table empty");
+            } else if (strcmp(argv[1], "-r") == 0) {
+                hash_clear();		/* forget every remembered lookup */
+            } else {
+                /* Each name is looked up fresh and remembered, or reported. */
+                which_remember = 1;
+                for (i = 1; argv[i]; i++) {
+                    hash_remove(argv[i]);
+                    if (!which_path(argv[i], path, sizeof path)) {
+                        printf("%s: not found\n", argv[i]);
+                        last_status = 1;
+                    }
+                }
+                which_remember = 0;
             }
         }
         break;
