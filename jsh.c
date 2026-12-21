@@ -2792,16 +2792,28 @@ try_builtin(char *argv[])
         last_status = argv[1] ? atoi(argv[1]) : 0;
         last_line = 1;
         break;
-    case B_CD: /* built-in command: cd */
-        if (argv[1]) {
-            if (port_chdir(argv[1]) < 0) {
-                perror(argv[1]);
+    case B_CD: /* built-in command: cd [dir]: dir, else $HOME */
+        {
+            const char *target = argv[1];
+
+            /* No operand means go home: a shell HOME if one is set, else the
+             * HOME in the environment, the way a login shell reads it. */
+            if (target == NULL) {
+                target = get_var("HOME");
+                if (target == NULL)
+                    target = port_getenv("HOME");
+                if (target != NULL && target[0] == '\0')
+                    target = NULL;	/* an empty HOME counts as unset */
+            }
+            if (target == NULL) {
+                fprintf(stderr, "cd: HOME not set\n");
+                last_status = 1;
+            } else if (port_chdir(target) < 0) {
+                perror(target);
                 last_status = 1;
             } else {
                 set_pwd();	/* cd moved: keep $PWD current */
             }
-        } else {
-            puts("usage: cd <directory>");
         }
         break;
     case B_PWD: /* built-in command: pwd */
