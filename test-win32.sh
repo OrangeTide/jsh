@@ -17,7 +17,7 @@ command -v wine     >/dev/null 2>&1 || { echo "skip: wine not found"; exit 0; }
 [ -f jsh.exe ] || make port-win32
 
 bin=$(mktemp -d)
-trap 'rm -rf "$bin" wt.txt ap.txt sc.txt' EXIT
+trap 'rm -rf "$bin" wt.txt ap.txt sc.txt ft.txt' EXIT
 
 # The test toolset: one binary dispatching on its own name.
 cat > "$bin/wintool.c" <<'EOF'
@@ -69,6 +69,25 @@ chk 'and/or'       'false || echo ok; true && echo yep'                 'ok
 yep'
 chk 'status'       ': ; echo $?'                                        '0'
 chk 'comment'      'echo done # x'                                      'done'
+
+# The builtins that need no external program. test/[ exercises the new
+# port_filestat seam (the -f and -d predicates); the rest are self-contained.
+chk 'test empty'   'test -z "" && echo yes'                             'yes'
+chk 'test streq'   '[ abc = abc ] && echo yes'                          'yes'
+chk 'test strne'   '[ abc != xyz ] && echo yes'                         'yes'
+chk 'test int'     '[ 3 -lt 10 ] && echo yes'                           'yes'
+chk 'test negate'  '[ ! -z abc ] && echo yes'                           'yes'
+chk 'test false'   '[ a = b ]; echo $?'                                 '1'
+chk 'test file'    'echo x > ft.txt; [ -f ft.txt ] && echo yes'         'yes'
+chk 'test dir'     '[ -d . ] && echo yes'                               'yes'
+chk 'test noent'   '[ -e no_such_file ] || echo no'                     'no'
+chk 'shift'        'set a b c; shift; echo $#'                          '2'
+chk 'printf'       "printf '%s-%d\\n' hi 42"                            'hi-42'
+chk 'alias'        "alias g='echo hi'; g"                               'hi'
+chk 'alias args'   "alias g='echo one'; g two"                          'one two'
+chk 'alias chain'  "alias a='echo A'; alias b='a B'; b C"              'A B C'
+chk 'alias show'   "alias x='echo y'; alias x"                          'alias x=echo y'
+chk 'unalias'      "alias x=echo; unalias x; alias x; echo gone"        'gone'
 
 # A script read from a regular file (not a pipe) turns on the cooked reader's
 # block buffering. The shell must not read ahead past the line it is running, so
