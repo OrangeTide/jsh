@@ -4106,6 +4106,20 @@ spawn(char *argv[], int forked_flag)
     free_env(env);			/* only the parent reaches here */
     return child;
 }
+#else
+/*
+ * Flush the shell's own buffered output before a spawned child writes to the
+ * same descriptors. Builtins print through C stdio, whose buffer would drain
+ * only at exit, after a child's direct writes to the inherited fd 1, so without
+ * this a `printf; echo` would come out in the wrong order. The fork model gets
+ * the same effect from the flush in port_fork.
+ */
+static void
+flush_before_spawn(void)
+{
+    fflush(stdout);
+    fflush(stderr);
+}
 #endif
 
 /* Collect any finished background jobs without blocking (called at the prompt).
@@ -4340,6 +4354,7 @@ spawn_stage(struct node *stage, const int base[3])
     {
         char **env = build_env();
 
+        flush_before_spawn();
         h = port_spawn(eargv, fds, env);
         free_env(env);
     }
@@ -4584,6 +4599,7 @@ execute_tree(struct node *n, int forked_flag)
             int fds[3] = { -1, -1, -1 };
             char **env = build_env();
 
+            flush_before_spawn();
             child = port_spawn(eargv, fds, env);
             free_env(env);
             if (child <= 0)
@@ -4874,6 +4890,7 @@ execute_tree(struct node *n, int forked_flag)
             {
                 char **env = build_env();
 
+                flush_before_spawn();
                 h = port_spawn(eargv, fds, env);
                 free_env(env);
             }
