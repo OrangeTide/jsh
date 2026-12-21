@@ -20,8 +20,10 @@ Unreleased
   PATH walk now honors that separator too, so which, type and hash resolve
   correctly on DOS and Windows, and on those case-insensitive platforms the
   path builtin compares entries without regard to case (the new
-  PORT_PATH_NOCASE capability macro). This is a deliberate deviation from the
-  usual PATH=$PATH:dir.
+  PORT_PATH_NOCASE capability macro). A macOS host gets that case-folding too,
+  since its default volumes are case-insensitive: the Makefile sets
+  PORT_PATH_NOCASE for the host build on Darwin, while a Linux host stays
+  case-sensitive. This is a deliberate deviation from the usual PATH=$PATH:dir.
 - Made cd with no argument change to $HOME.
 - Tracked the working directory in $PWD, which cd keeps current.
 - Imported the environment as shell variables at startup, so a name a parent
