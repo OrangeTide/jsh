@@ -227,6 +227,15 @@ check 'alias chain'      "alias a='echo A'; alias b='a B'; b C" 'A B C'
 check 'alias recurse'    "alias e=echo; e done"              'done'
 check 'alias show one'   "alias x='echo y'; alias x"         'alias x=echo y'
 check 'unalias'          "alias x=echo; unalias x; alias x 2>/dev/null; echo gone" 'gone'
+check 'path list'        'export PATH=/bin:/usr/bin; path'   '/bin
+/usr/bin'
+check 'path add'         'export PATH=/bin; path add /opt; path add /bin; path' '/bin
+/opt'
+check 'path prepend'     'export PATH=/bin; path prepend /first; path' '/first
+/bin'
+check 'path rm'          'export PATH=/a:/b:/c; path rm /b; path' '/a
+/c'
+check 'path set'         'export PATH=/x:/y; path set /only; path' '/only'
 
 # --version prints "jsh <version>" from the @version line and exits
 want="jsh $(sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' jsh.c)"

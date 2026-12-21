@@ -330,11 +330,20 @@ Two details are worth knowing when driving one of these ports:
   (`'C:\work'`), where jsh keeps it verbatim. This is the one place the Bourne
   grammar rubs against DOS paths, and the answer is a convention for the user,
   not a per-platform change to the lexer.
-- Do not teach `jsh.c` to split `PATH` on `:`. On these platforms `PATH`
-  entries are separated by `;` and each entry carries a drive colon, so a
-  `:`-split would shred them. `jsh.c` never splits `PATH` (the search lives in
-  the libc or the plat file), which is exactly why drive letters work; keep it
-  that way.
+- `PATH` is split on `PORT_PATH_SEP`, not a hardcoded `:`. On these platforms
+  `PATH` entries are separated by `;` and each entry carries a drive colon, so
+  a `:`-split would shred them. A DOS or Windows port sets
+  `-DPORT_PATH_SEP="';'"` (see the Makefile), and `jsh.c` uses that character
+  wherever it walks `PATH`: the `which`/`type`/`hash` lookup and the `path`
+  built-in. The actual spawn search is the libc's, which already uses the
+  native separator, so the two agree. Keep `PATH` in the native format; do not
+  rewrite it into POSIX form behind the user's back.
+
+The `path` built-in is the portable way to edit `PATH` on a platform whose
+separator is not `:`. A script that writes `PATH=$PATH:dir` bakes in the POSIX
+separator and breaks on DOS; `path add dir` does not. `path` keeps `PATH` in the
+native format and compares `\` equal to `/`, so it is the recommended idiom in a
+script meant to run on more than one of these ports. See jsh.1 for the verbs.
 
 A bare drive letter as a `cd` target (`cd C:`, meaning switch the current
 drive) is a DOS-ism with no POSIX `cd` equivalent. `cd` is just `chdir` here, so

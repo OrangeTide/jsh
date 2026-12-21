@@ -12,6 +12,14 @@ Unreleased
   evaluates a conditional expression, and alias and unalias define and remove
   command aliases. A command whose first word names an alias has that word
   replaced by the alias text before it runs.
+- Added the path builtin to edit PATH by whole entries (path add, prepend, rm,
+  set, and a bare path to list). PATH is kept in the platform's native format,
+  the entries joined by a separator that is ';' on DOS and Windows (the new
+  PORT_PATH_SEP capability macro) and ':' elsewhere, so a script edits it
+  portably without naming the separator or minding backslashes. The shell's own
+  PATH walk now honors that separator too, so which, type and hash resolve
+  correctly on DOS and Windows. This is a deliberate deviation from the usual
+  PATH=$PATH:dir.
 - Made cd with no argument change to $HOME.
 - Tracked the working directory in $PWD, which cd keeps current.
 - Imported the environment as shell variables at startup, so a name a parent

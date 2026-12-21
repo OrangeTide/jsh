@@ -22,7 +22,7 @@ TEST_posix   ?= test.sh
 
 # --- Win32: spawn model, inherited fds. Cross-built with mingw, run under wine. ---
 CC_win32     ?= x86_64-w64-mingw32-gcc
-FLAGS_win32  ?= -DPORT_INHERIT_FDS
+FLAGS_win32  ?= -DPORT_INHERIT_FDS -DPORT_PATH_SEP="';'"
 OUT_win32    ?= jsh.exe
 TEST_win32   ?= test-win32.sh
 
@@ -37,7 +37,7 @@ OUT_jos      ?= jsh-jos
 WATCOM       ?= $(HOME)/owc
 CC_dos       ?= owcc
 FLAGS_dos    ?= -b dos4g -I$(WATCOM)/h -Wl,"op stub=$(WATCOM)/binw/wstub.exe" \
-                -DPORT_INHERIT_FDS -DPORT_SERIAL
+                -DPORT_INHERIT_FDS -DPORT_SERIAL -DPORT_PATH_SEP="';'"
 OUT_dos      ?= jsh-dos.exe
 TEST_dos     ?= test-dos.sh
 
@@ -47,7 +47,7 @@ TEST_dos     ?= test-dos.sh
 #     fit the 64 KB code segment, so it needs -Os (it overflows at -O2). Not run
 #     here. ---
 CC_dos16     ?= ia16-elf-gcc
-FLAGS_dos16  ?= -mcmodel=small -Os -DPORT_INHERIT_FDS -DPORT_SERIAL
+FLAGS_dos16  ?= -mcmodel=small -Os -DPORT_INHERIT_FDS -DPORT_SERIAL -DPORT_PATH_SEP="';'"
 OUT_dos16    ?= jsh-dos16.exe
 TEST_dos16   ?= test-dos16.sh
 LIBS_dos16   ?= -li86

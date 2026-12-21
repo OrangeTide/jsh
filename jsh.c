@@ -88,8 +88,8 @@
  * - Functions (NAME() { list; })
  * - Built-ins: cd, pwd, export, unset, set, true, false, :, break, continue,
  *   return, local, which, type, hash, command, getopts, shift, read, printf,
- *   test (and its [ spelling), alias, unalias (and kill where the platform
- *   supports it)
+ *   test (and its [ spelling), alias, unalias, path (and kill where the
+ *   platform supports it)
  * - export NAME[=value] to pass a variable to child processes
  * - Comments (# to end of line) in command position
  * - && / || short-circuit lists
@@ -134,8 +134,8 @@
  *     the current function frame)
  * [ ] remaining built-ins: eval, exec, dot (.)
  *     (cd, pwd, export, unset, set, which, type, hash, command, getopts, shift,
- *     read, printf, test/[, alias, unalias, break, continue, return, local,
- *     true, false and : are done; kill is a built-in only where the platform
+ *     read, printf, test/[, alias, unalias, path, break, continue, return,
+ *     local, true, false and : are done; kill is a built-in only where the platform
  *     defines PORT_HAVE_KILL, otherwise it resolves as an external command)
  *
  * References
@@ -344,6 +344,7 @@ enum builtin {
     B_BRACKET,
     B_ALIAS,
     B_UNALIAS,
+    B_PATH,
 #ifdef PORT_HAVE_KILL
     B_KILL,
 #endif
@@ -447,6 +448,7 @@ static const char * const builtin_list[] = {
     [B_BRACKET] = "[",
     [B_ALIAS] = "alias",
     [B_UNALIAS] = "unalias",
+    [B_PATH] = "path",
 #ifdef PORT_HAVE_KILL
     [B_KILL] = "kill",
 #endif
@@ -3129,9 +3131,9 @@ which_path(const char *name, char *buf, int cap)
     for (p = path; *p;) {
         q = p;
         n = 0;
-        while (*q && *q != ':' && n < cap - 1)
+        while (*q && *q != PORT_PATH_SEP && n < cap - 1)
             buf[n++] = *q++;
-        while (*q && *q != ':')		/* drop an over-long entry's tail */
+        while (*q && *q != PORT_PATH_SEP)	/* drop an over-long entry's tail */
             q++;
         if (n == 0 && cap > 1)
             buf[n++] = '.';		/* an empty entry means the current dir */
@@ -3145,7 +3147,7 @@ which_path(const char *name, char *buf, int cap)
                 hash_store(name, buf);	/* remember the lookup */
             return 1;
         }
-        p = (*q == ':') ? q + 1 : q;
+        p = (*q == PORT_PATH_SEP) ? q + 1 : q;
     }
     return 0;
 }
@@ -3647,6 +3649,170 @@ nomore:
     return 1;
 }
 
+/*
+ * The `path` built-in and its helpers. PATH is a shell variable kept in the
+ * platform's native format: entries joined by PORT_PATH_SEP (';' on DOS and
+ * Windows, ':' elsewhere), each entry as the OS writes it, so a spawn resolves
+ * against it unchanged. The built-in edits it by whole entries, so a script
+ * stays portable without naming the separator or minding backslashes; it is the
+ * portable stand-in for `PATH=$PATH:dir`, a deliberate deviation from bash.
+ */
+
+/*
+ * path_entry_eq - does the entry a[0..alen) name the same directory as the
+ * NUL-terminated b? '\' and '/' compare equal, so a native "C:\bin" matches the
+ * same path written "C:/bin". The compare is case-sensitive.
+ */
+static int
+path_entry_eq(const char *a, int alen, const char *b)
+{
+    int i;
+
+    for (i = 0; i < alen && b[i]; i++) {
+        char ca = (a[i] == '\\') ? '/' : a[i];
+        char cb = (b[i] == '\\') ? '/' : b[i];
+        if (ca != cb)
+            return 0;
+    }
+    return i == alen && b[i] == '\0';
+}
+
+/*
+ * path_contains - is dir already an entry of the PATH string path? dir is
+ * NUL-terminated; path is split on PORT_PATH_SEP. A NULL path holds nothing.
+ */
+static int
+path_contains(const char *path, const char *dir)
+{
+    const char *p = path, *q;
+
+    if (path == NULL)
+        return 0;
+    while (*p) {
+        for (q = p; *q && *q != PORT_PATH_SEP; q++)
+            ;
+        if (path_entry_eq(p, (int)(q - p), dir))
+            return 1;
+        p = (*q == PORT_PATH_SEP) ? q + 1 : q;
+    }
+    return 0;
+}
+
+/*
+ * path_append_str - append the NUL-terminated entry dir to dst, inserting a
+ * separator first when dst is not empty. dst must have room.
+ */
+static void
+path_append_str(char *dst, const char *dir)
+{
+    size_t n = strlen(dst);
+
+    if (n)
+        dst[n++] = PORT_PATH_SEP;
+    strcpy(dst + n, dir);
+}
+
+/*
+ * do_path - run the `path` built-in. With no operand it lists the entries one
+ * per line, shown with '/' separators. Otherwise argv[1] is a verb:
+ *   add DIR...      append each DIR not already present
+ *   prepend DIR...  put each DIR not already present at the front, in order
+ *   rm DIR...       drop every entry that matches a DIR
+ *   set DIR...      replace PATH with the given DIRs
+ * An edit keeps PATH exported, so a spawned child sees the change. Returns the
+ * status to report.
+ */
+static int
+do_path(char *argv[])
+{
+    const char *cur = get_var("PATH");
+    const char *verb = argv[1];
+    size_t need;
+    char *np;
+    int i;
+
+    if (verb == NULL) {			/* list */
+        const char *p = cur ? cur : "", *q, *s;
+
+        while (*p) {
+            for (q = p; *q && *q != PORT_PATH_SEP; q++)
+                ;
+            if (q == p) {
+                putchar('.');		/* an empty entry means the current dir */
+            } else {
+                for (s = p; s < q; s++)
+                    putchar(*s == '\\' ? '/' : *s);
+            }
+            putchar('\n');
+            p = (*q == PORT_PATH_SEP) ? q + 1 : q;
+        }
+        return 0;
+    }
+
+    if (strcmp(verb, "add") && strcmp(verb, "prepend") &&
+        strcmp(verb, "rm") && strcmp(verb, "set")) {
+        fprintf(stderr, "path: usage: path [add|prepend|rm|set dir ...]\n");
+        return 2;
+    }
+
+    need = (cur ? strlen(cur) : 0) + 2;
+    for (i = 2; argv[i]; i++)
+        need += strlen(argv[i]) + 1;
+    np = malloc(need);
+    np[0] = '\0';
+
+    if (strcmp(verb, "set") == 0) {
+        for (i = 2; argv[i]; i++)
+            if (!path_contains(np, argv[i]))
+                path_append_str(np, argv[i]);
+    } else if (strcmp(verb, "add") == 0) {
+        if (cur)
+            strcpy(np, cur);
+        for (i = 2; argv[i]; i++)
+            if (!path_contains(np, argv[i]))
+                path_append_str(np, argv[i]);
+    } else if (strcmp(verb, "prepend") == 0) {
+        for (i = 2; argv[i]; i++)
+            if (!path_contains(np, argv[i]) && !path_contains(cur, argv[i]))
+                path_append_str(np, argv[i]);
+        if (cur && *cur) {
+            size_t n = strlen(np);
+
+            if (n)
+                np[n++] = PORT_PATH_SEP;
+            strcpy(np + n, cur);
+        }
+    } else {				/* rm */
+        const char *p = cur ? cur : "", *q;
+
+        while (*p) {
+            int keep = 1, k;
+
+            for (q = p; *q && *q != PORT_PATH_SEP; q++)
+                ;
+            for (k = 2; argv[k]; k++)
+                if (path_entry_eq(p, (int)(q - p), argv[k])) {
+                    keep = 0;
+                    break;
+                }
+            if (keep) {
+                size_t n = strlen(np);
+
+                if (n)
+                    np[n++] = PORT_PATH_SEP;
+                memcpy(np + n, p, q - p);
+                np[n + (q - p)] = '\0';
+            }
+            p = (*q == PORT_PATH_SEP) ? q + 1 : q;
+        }
+    }
+
+    set_var("PATH", np);		/* also clears the which/hash cache */
+    export_var("PATH");
+    free(np);
+    return 0;
+}
+
 static int
 try_builtin(char *argv[])
 {
@@ -4057,6 +4223,9 @@ try_builtin(char *argv[])
                     last_status = 1;
                 }
         }
+        break;
+    case B_PATH: /* path [add|prepend|rm|set dir ...]: edit PATH portably */
+        last_status = do_path(argv);
         break;
     case B_COMMAND:
         /* `command NAME ...` is intercepted before here, in execute_tree, which

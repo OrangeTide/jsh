@@ -89,6 +89,15 @@ chk 'alias chain'  "alias a='echo A'; alias b='a B'; b C"              'A B C'
 chk 'alias show'   "alias x='echo y'; alias x"                          'alias x=echo y'
 chk 'unalias'      "alias x=echo; unalias x; alias x; echo gone"        'gone'
 
+# path edits PATH in the native ';'-separated format; the builtin is the
+# portable way to do it, so the test never writes the separator itself.
+chk 'path set'     'path set C:/one; path'                              'C:/one'
+chk 'path add'     'path set C:/one; path add C:/two; path add C:/one; path' 'C:/one
+C:/two'
+chk 'path prepend' 'path set C:/one; path prepend C:/zero; path'        'C:/zero
+C:/one'
+chk 'path rm'      'path set C:/a; path add C:/b; path rm C:/a; path'   'C:/b'
+
 # A script read from a regular file (not a pipe) turns on the cooked reader's
 # block buffering. The shell must not read ahead past the line it is running, so
 # a command that reads standard input still inherits the rest of the file.

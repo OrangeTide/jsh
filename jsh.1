@@ -299,6 +299,30 @@ Remove each named alias, or with
 .B \-a
 remove them all.
 .TP
+.BI "path " "[add|prepend|rm|set dir ...]"
+Edit the
+.B PATH
+variable by whole entries. With no argument, list the current entries one per
+line, shown with \fB/\fP separators.
+.B add
+appends each
+.I dir
+that is not already present,
+.B prepend
+puts them at the front,
+.B rm
+drops every entry matching a
+.IR dir ,
+and
+.B set
+replaces the list.
+.B PATH
+is held in the platform's native format, the entries separated by \fB;\fP on
+DOS and Windows and \fB:\fP elsewhere, so a script edits it portably without
+naming the separator. This is a deliberate deviation from the usual
+\fBPATH=$PATH:dir\fP. A \fB\e\fP in an entry compares equal to a \fB/\fP, and
+the listing shows \fB/\fP.
+.TP
 .B kill
 Terminate a child the shell started, by its handle. This is a built-in only on
 a platform built with

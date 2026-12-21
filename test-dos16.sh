@@ -88,10 +88,17 @@ printf '%s\n' \
     'alias e1=echo' \
     'e1 hi' \
     'unalias e1' \
+    'path set C:/one' \
+    'path add C:/two' \
+    'path add C:/one' \
+    'path prepend C:/zero' \
+    'path rm C:/two' \
+    'path' \
     'echo ok2' > "$run/in.txt"
 
 want=$(printf '%s\n' hello\ world HI written one two '[nested]' HI 1 a b c ok yep 0 done \
-    yes yes yes yes yes 1 yes no 2 hi-42 hi 'one two' 'A B C' 'alias sx=echo y' hi ok2)
+    yes yes yes yes yes 1 yes no 2 hi-42 hi 'one two' 'A B C' 'alias sx=echo y' hi \
+    C:/zero C:/one ok2)
 
 cat > "$conf" <<EOF
 [autoexec]

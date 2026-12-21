@@ -52,6 +52,12 @@
  *                     includes to the plat file (see below). Most ports do not
  *                     set this.
  *
+ *   PORT_PATH_SEP     The character that separates entries in the PATH
+ *                     variable, as a char constant. Defaults to ':' (POSIX).
+ *                     A DOS or Windows port sets -DPORT_PATH_SEP=';' so jsh's
+ *                     own PATH walk and the `path` built-in match the native
+ *                     format the platform's spawn resolves against.
+ *
  * jsh.c also uses one derived macro, PORT_SELF_FD_REBIND, set below whenever the
  * shell can rebind its own fd and have a child see the change (fork, or
  * inherited fds). It selects the in-process redirection strategy: dup2 the
@@ -99,6 +105,11 @@
 
 #if defined(PORT_SERIAL) && defined(PORT_HAVE_FORK)
 #error "PORT_SERIAL is for platforms without fork; do not combine with PORT_HAVE_FORK"
+#endif
+
+/* The PATH entry separator: ':' on POSIX, ';' on DOS and Windows. */
+#ifndef PORT_PATH_SEP
+#define PORT_PATH_SEP ':'
 #endif
 
 /*
