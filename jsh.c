@@ -397,6 +397,7 @@ static port_handle spawn_stage(struct node *stage, const int base[3]);
 #endif
 static int execute_tree(struct node *n, int forked_flag);
 static void set_pwd(void);
+static void import_environ(void);
 static struct var_frame var_frame_global, *var_frame_head = &var_frame_global;
 
 /*****************************************************************************
@@ -520,6 +521,7 @@ main(int argc, char *argv[])
     port_init();
     terminal_mode = port_isatty();
     atexit(port_term_restore);
+    import_environ();	/* make $HOME, $PATH and the rest visible to expansion */
     set_pwd();		/* seed $PWD from the directory the shell starts in */
 
     while (!last_line) {
@@ -2123,6 +2125,38 @@ set_pwd(void)
         return;
     set_var("PWD", buf);
     export_var("PWD");
+}
+
+/*
+ * import_environ - make the inherited environment visible as shell variables.
+ *
+ * Expansion reads shell variables with get_var, not the environment, so a name
+ * the shell started with ($HOME, $PATH) would otherwise expand to nothing. Copy
+ * each NAME=VALUE the platform hands back into the global frame. The value is
+ * already in the environment, so the copy is set straight into the frame rather
+ * than re-exported, and it stays exported because the environment still holds
+ * it. Called once at startup, before $PWD is seeded.
+ */
+static void
+import_environ(void)
+{
+    char **env = port_environ();
+    int i;
+
+    for (i = 0; env[i]; i++) {
+        const char *eq = strchr(env[i], '=');
+        char name[MAXVARNAME];
+        int n;
+
+        if (eq == NULL)
+            continue;
+        n = (int)(eq - env[i]);
+        if (n <= 0 || n >= MAXVARNAME)
+            continue;
+        memcpy(name, env[i], n);
+        name[n] = '\0';
+        _set_frame_var(name, eq + 1, &var_frame_global);
+    }
 }
 
 /*****************************************************************************
