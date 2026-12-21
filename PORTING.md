@@ -179,6 +179,15 @@ it; it is the only target exercised by the main test suite. It leaves
 `PORT_HAVE_KILL` unset, so `kill` runs the system `/bin/kill` rather than a
 built-in.
 
+The same plat file serves macOS, whose default volumes are case-insensitive. On
+a Darwin host the Makefile adds `PORT_PATH_NOCASE` to the POSIX flags, so the
+`path` built-in dedups the way the filesystem does; a Linux host stays
+case-sensitive. This is a per-host choice, not per-filesystem: a case-sensitive
+volume on macOS would still fold, and a case-insensitive volume on Linux would
+not. That is deliberate, since the only consumer of the rule is the `path`
+dedup; a per-filesystem seam would be a lot of machinery for one cosmetic
+compare. Revisit it only if that assumption starts to bite.
+
 ### Win32 (`plat-win32.c`) -- cross-built and tested under wine
 
 Spawn model with `PORT_INHERIT_FDS`, built with mingw-w64 and run under wine by

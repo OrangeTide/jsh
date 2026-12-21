@@ -20,6 +20,14 @@ FLAGS_posix  ?= -D_POSIX_C_SOURCE=200809L -DPORT_HAVE_FORK -DPORT_HAS_RAW_TTY
 OUT_posix    ?= jsh
 TEST_posix   ?= test.sh
 
+# macOS (Darwin) default volumes are case-insensitive, so the host build there
+# gets PORT_PATH_NOCASE and the path builtin dedups the way the OS does; a Linux
+# host stays case-sensitive. This is per-host, not per-filesystem, so a
+# case-sensitive volume on macOS would still fold; see PORTING.md.
+ifeq ($(shell uname -s),Darwin)
+FLAGS_posix  += -DPORT_PATH_NOCASE
+endif
+
 # --- Win32: spawn model, inherited fds. Cross-built with mingw, run under wine. ---
 CC_win32     ?= x86_64-w64-mingw32-gcc
 FLAGS_win32  ?= -DPORT_INHERIT_FDS -DPORT_PATH_SEP="';'" -DPORT_PATH_NOCASE
