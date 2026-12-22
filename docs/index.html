@@ -40,6 +40,20 @@
     <em>try</em> chip loads an example into the prompt.
 </p>
 
+<details class="known">
+    <summary>Known limitations</summary>
+    <ul>
+        <li>This WebAssembly build has no external programs, so a command that
+            is not a builtin (<code>ls</code>, <code>grep</code>, and so on) is
+            reported as not found.</li>
+        <li>A quoted string must open and close on the same line. jsh does not
+            continue a string across lines, so a newline or a trailing
+            backslash inside <code>"..."</code> or <code>'...'</code> is not a
+            line continuation. An unquoted trailing backslash is: it joins the
+            next line.</li>
+    </ul>
+</details>
+
 <footer>
     <!-- Set the href below to the jsh repository before publishing. -->
     Built from <code>jsh.c</code> plus <code>plat-wasi.c</code> with the
