@@ -239,6 +239,74 @@ check 'path rm'          'export PATH=/a:/b:/c; path rm /b; path' '/a
 /c'
 check 'path set'         'export PATH=/x:/y; path set /only; path' '/only'
 
+# Multi-line compound commands: the reader pulls continuation lines while a
+# compound is open, so for/while/if/case/funcdef may span several lines.
+check 'multiline for' 'for i in a b c
+do
+  echo $i
+done' 'a
+b
+c'
+check 'multiline for semi do' 'for i in 1 2; do
+  echo $i
+done' '1
+2'
+check 'multiline if' 'if true
+then
+  echo yes
+else
+  echo no
+fi' 'yes'
+check 'multiline while' 'i=0
+while [ $i -lt 2 ]
+do
+  echo $i
+  i=$((i+1))
+done' '0
+1'
+check 'multiline case' 'for x in cat dog
+do
+  case $x in
+    cat) echo meow ;;
+    *) echo other ;;
+  esac
+done' 'meow
+other'
+check 'multiline funcdef' 'greet() {
+  echo hi $1
+}
+greet world' 'hi world'
+check 'multiline blank lines' 'for i in a b
+do
+
+  echo $i
+
+done' 'a
+b'
+check 'multiline unterminated' 'for i in a b
+do
+  echo $i' 'missing done in for'
+
+# The buffered (seekable-file) reader must pull continuation lines too.
+check_file 'file: multiline for' 'for i in a b c
+do
+  echo $i
+done
+' 'a
+b
+c'
+check_file 'file: multiline if nested' 'for i in 1 2
+do
+  if [ $i = 1 ]
+  then
+    echo one
+  else
+    echo other
+  fi
+done
+' 'one
+other'
+
 # --version prints "jsh <version>" from the @version line and exits
 want="jsh $(sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' jsh.c)"
 got=$("$jsh" --version)

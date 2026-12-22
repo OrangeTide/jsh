@@ -28,7 +28,7 @@
  *                ('elif' list 'then' list )*
  *                ('else' list )? 'fi'
  * while_cmd    = 'while' list 'do' list 'done'
- * for_cmd      = 'for' NAME ('in' word*)? ';' 'do' list 'done'
+ * for_cmd      = 'for' NAME ('in' word*)? (';' | '\n') 'do' list 'done'
  * case_cmd     = 'case' word 'in' (pattern ')' list ';;')* 'esac'
  *
  * funcdef      = NAME '(' ')' '{' list '}'
@@ -114,6 +114,13 @@
  * ---------------
  *
  * General principle: parser calls next_token [lexer], lexer calls reader [xgetline].
+ *
+ * The reader works one line at a time, but a compound command may span several
+ * lines. The parser counts the compounds it has opened (open_blocks); while
+ * that count is positive and the lexer reaches the end of the current line, it
+ * pulls the next line and appends it after a '\n' separator, so "for", "while",
+ * "if", "case", a group or a funcdef body can be written across lines. The
+ * whole compound must still fit in one linebuf (MAXLINE bytes).
  *
  * Bugs
  * ----
@@ -387,7 +394,7 @@ static void drain_background(void);
 static void announce_bg(port_handle pid);
 #endif
 static void full_write(int fd, const void *buf, size_t n);
-static int xgetline(void);
+static int xgetline(unsigned start);
 static void input_presync(void);
 static void input_postsync(void);
 static void *arena_alloc(int size);
@@ -431,6 +438,7 @@ static struct var_frame var_frame_global, *var_frame_head = &var_frame_global;
 static char crlf[3] = "\r\n";	/* the raw reader ends a line with CR LF */
 #endif
 static const char * const prompt = "$ "; /* TODO: make this run-time configurable */
+static const char * const cont_prompt = "> "; /* shown while a compound spans lines */
 static const char * const builtin_list[] = {
     [B_EXIT] = "exit", [B_CD] = "cd", [B_PWD] = "pwd",
     [B_BREAK] = "break", [B_CONTINUE] = "continue",
@@ -481,6 +489,8 @@ static int nalias;
 
 static char linebuf[MAXLINE];
 static unsigned linebuf_len;
+static int open_blocks;	/* compound blocks whose closer is not yet parsed; while
+                         * positive the reader pulls continuation lines */
 static int last_line; /* xgetline() has seen an EOF, or user has typed "exit" */
 static int terminal_mode; /* true if standard input is an interactive terminal */
 static struct token cur_tok;    /* current token */
@@ -598,7 +608,7 @@ main(int argc, char *argv[])
          */
         if (terminal_mode)
             full_write(STDOUT_FILENO, prompt, strlen(prompt));
-        if (xgetline() < 0) {
+        if (xgetline(0) < 0) {
             break;
         }
         if (linebuf_len) {
@@ -754,17 +764,19 @@ rbuf_fill(void)
  * non-interactive (redirected-file) case as well as the cooked reader. Returns
  * the line length, or -1 at EOF with nothing pending. A line longer than
  * MAXLINE aborts with "overflow!", as the raw and cooked byte readers do.
+ * Reading begins at linebuf[start], so a continuation line appends to what is
+ * already there; start is 0 for a fresh line.
  */
 static int
-xgetline_buffered(void)
+xgetline_buffered(unsigned start)
 {
-    unsigned len = 0;
+    unsigned len = start;
     char c;
 
     for (;;) {
         if (rbuf_pos == rbuf_len && rbuf_fill() == 0) { /* EOF */
             last_line = 1;
-            if (len == 0)
+            if (len == start)
                 return -1;
             break;
         }
@@ -838,19 +850,19 @@ input_postsync(void)
  * buffered path instead and never enters raw mode.
  */
 static int
-xgetline(void)
+xgetline(unsigned start)
 {
     unsigned len;
     int e;
     char c;
-    char *p = linebuf;
+    char *p = linebuf + start;
 
     input_probe();
     if (input_buffered)
-        return xgetline_buffered();
+        return xgetline_buffered(start);
 
     port_term_raw();
-    for (len = 0; len < MAXLINE; ) {
+    for (len = start; len < MAXLINE; ) {
         e = (int)port_read(STDIN_FILENO, &c, 1);
         if (e < 0) die_p("read");
         if (e == 0 || c == '\n' || c == '\r') { /* end on EOF, CR, or LF */
@@ -860,7 +872,7 @@ xgetline(void)
             linebuf_len = len;
             *p = 0;
             port_term_restore();
-            return (int)len;
+            return (e == 0 && len == start) ? -1 : (int)len;
         }
         if (c == '\b' || c == 127) { /* Backspace/Delete */
             if (len > 0) {
@@ -890,15 +902,15 @@ xgetline(void)
  * A script from a seekable file takes the buffered path above instead.
  */
 static int
-xgetline(void)
+xgetline(unsigned start)
 {
-    unsigned len = 0;
+    unsigned len = start;
     int e;
     char c;
 
     input_probe();
     if (input_buffered)
-        return xgetline_buffered();
+        return xgetline_buffered(start);
 
     for (;;) {
         e = (int)port_read(STDIN_FILENO, &c, 1);
@@ -906,7 +918,7 @@ xgetline(void)
             die_p("read");
         if (e == 0) {			/* EOF */
             last_line = 1;
-            if (len == 0)
+            if (len == start)
                 return -1;
             break;
         }
@@ -926,6 +938,35 @@ xgetline(void)
     return (int)len;
 }
 #endif
+
+/*
+ * Pull one more line while a compound command is still open, appending it to
+ * linebuf after a '\n' separator so the lexer reads it as the next statement.
+ * The lexer calls this when it reaches the end of linebuf with open_blocks set.
+ * Returns 0 on success, or -1 when no more input follows (EOF) or linebuf is
+ * full, in which case linebuf is left as it was and the caller yields T_EOF so
+ * the parser reports the unterminated compound. A whole multi-line compound
+ * must therefore fit in one linebuf (MAXLINE bytes).
+ */
+static int
+read_continuation(void)
+{
+    unsigned base = linebuf_len;
+
+    if (last_line)
+        return -1;		/* input is already exhausted */
+    if (base + 1 >= MAXLINE)
+        return -1;		/* no room to append another line */
+    if (terminal_mode)
+        full_write(STDOUT_FILENO, cont_prompt, strlen(cont_prompt));
+    linebuf[base] = '\n';	/* the lexer reads this as a statement separator */
+    if (xgetline(base + 1) < 0) {
+        linebuf[base] = '\0';	/* nothing followed: undo the separator */
+        linebuf_len = base;
+        return -1;
+    }
+    return 0;
+}
 
 /*****************************************************************************
  * Bump Allocator
@@ -1128,6 +1169,8 @@ p_program(void)
 {
     struct node *n;
 
+    open_blocks = 0;	/* a fresh line starts with no compound open */
+
     /* escape hatch for syntax errors
      * It probably leaks memory on some code paths!
      */
@@ -1167,6 +1210,14 @@ p_list(void)
 {
     int tok;
     struct node *left, *n;
+
+    /*
+     * A body may open with one or more newlines, as when "do" or "then" ends a
+     * line and the first command follows on the next. Skip them so the list
+     * starts at the first real token.
+     */
+    while (peek_token() == T_NEWLINE)
+        next_token();
 
     /*
      * A simple_list may be NULL without ending the list: a function definition
@@ -1374,10 +1425,12 @@ p_simple_cmd_or_funcdef(void)
         next_token();
         expect(T_RPAREN, 0);
         expect(T_LBRACE, 0);
+        open_blocks++;		/* the body may span lines until '}' */
         in_funcdef = 1;
         newfunc(first, p_list());
-        expect(T_RBRACE, 0);
         in_funcdef = 0;
+        open_blocks--;
+        expect(T_RBRACE, 0);
         return NULL;
     }
 
@@ -1434,25 +1487,35 @@ static struct node *
 p_compound_cmd(void)
 {
     int tok = peek_token();
+    struct node *n;
 
-    if (tok == T_IF) { return p_if_cmd(); }
-    else if (tok == T_WHILE || tok == T_UNTIL) { return p_while_cmd(); }
-    else if (tok == T_FOR) { return p_for_cmd(); }
-    else if (tok == T_CASE) { return p_case_cmd(); }
+    if (tok != T_IF && tok != T_WHILE && tok != T_UNTIL && tok != T_FOR
+        && tok != T_CASE && tok != T_LBRACE && tok != T_LPAREN)
+        return NULL;
+
+    /*
+     * A compound stays open until its closing keyword, so while it is being
+     * parsed the reader pulls continuation lines: a for, while, if, case,
+     * group or subshell may span several input lines.
+     */
+    open_blocks++;
+    if (tok == T_IF) { n = p_if_cmd(); }
+    else if (tok == T_WHILE || tok == T_UNTIL) { n = p_while_cmd(); }
+    else if (tok == T_FOR) { n = p_for_cmd(); }
+    else if (tok == T_CASE) { n = p_case_cmd(); }
     else if (tok == T_LBRACE) {
         next_token();
-        struct node *n = p_list();
+        n = p_list();
         expect(T_RBRACE, 0);
-        return n;
-    } else if (tok == T_LPAREN) {
+    } else { /* T_LPAREN */
         next_token();
-        struct node *n = node_alloc(sizeof(struct node_subshell));
+        n = node_alloc(sizeof(struct node_subshell));
         n->type = N_SUBSHELL;
         n->subshell.body = p_list();
         expect(T_RPAREN, 0);
-        return n;
     }
-    return NULL;
+    open_blocks--;
+    return n;
 }
 
 /*
@@ -1586,7 +1649,8 @@ p_for_cmd(void)
         words[nwords++] = cur_tok.str;
     }
 
-    expect(T_SEMI, "missing ; in for");
+    while ((tok = peek_token()) == T_SEMI || tok == T_NEWLINE)
+        next_token();
     expect(T_DO, "missing do in for");
     struct node *body = p_list();
     expect(T_DONE, "missing done in for");
@@ -1715,6 +1779,8 @@ lex_one(struct token *tok)
     s = lexpos;
 
     if (*s == '\0') {
+        if (open_blocks > 0 && read_continuation() == 0)
+            return lex_one(tok);	/* pulled more input; rescan from here */
         tok->type = T_EOF;
         tok->str = NULL;
         return T_EOF;

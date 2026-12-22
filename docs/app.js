@@ -29,16 +29,27 @@ echo "[$greeting]"
 greet() { local msg="hi there"; echo "$msg, $1"; }
 greet world
 `,
-    "control flow": `# jsh is line-oriented: a compound command (for, while, if,
-# case) goes on ONE line, with ; separating its parts.
+    "control flow": `# a compound command (for, while, if, case) may span several
+# lines, or sit on one line with ; separating its parts.
 
-for word in one two three; do echo "word: $word"; done
+for word in one two three
+do
+    echo "word: $word"
+done
 
-n=1; while [ $n -le 3 ]; do printf 'count %d\\n' $n; n=$((n + 1)); done
+n=1
+while [ $n -le 3 ]
+do
+    printf 'count %d\\n' $n
+    n=$((n + 1))
+done
 
 if [ "$(echo yes)" = yes ]; then echo "the test passed"; fi
 
-case jsh in j*) echo "starts with j" ;; *) echo "nope" ;; esac
+case jsh in
+    j*) echo "starts with j" ;;
+    *)  echo "nope" ;;
+esac
 `,
     "path builtin": `# the 'path' builtin edits PATH by whole entries, portably
 path set /usr/bin
