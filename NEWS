@@ -1,6 +1,6 @@
 NEWS -- user-visible changes in jsh
 
-Unreleased
+1.2.0 (2026-12-22)
 
 - The browser demo gained a small /bin. Because its WASI build cannot spawn, the
   page implements ls, cat, touch, rm, mkdir, rmdir, cp and mv in JavaScript
