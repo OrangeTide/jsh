@@ -1,4 +1,4 @@
-/* plat-dos16.c : the 16-bit real-mode DOS platform for jsh */
+/* plat-dos16.c : the 16-bit real-mode DOS port of jsh */
 
 /*
  * Build with ia16-elf-gcc for 16-bit real-mode DOS (runs under dosbox):

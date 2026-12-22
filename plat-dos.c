@@ -1,4 +1,4 @@
-/* plat-dos.c : the DOS platform for jsh */
+/* plat-dos.c : the DOS port of jsh */
 
 /*
  * Build with Open Watcom for 32-bit DOS (runs under dosbox with dos4gw.exe):

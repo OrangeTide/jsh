@@ -1,4 +1,4 @@
-/* plat-win32.c : the Win32 platform for jsh */
+/* plat-win32.c : the Win32 port of jsh */
 
 /*
  * Build with mingw-w64 (runs on Windows, and under wine for testing):

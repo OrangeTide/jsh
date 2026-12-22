@@ -1,4 +1,4 @@
-/* plat-skjegg.c : the skjegg platform for jsh */
+/* plat-skjegg.c : the skjegg port of jsh */
 
 /*
  * Build (in the skjegg tree, which has fs.h and the syscall seam):
