@@ -141,28 +141,32 @@ function suffix(a, b) {
     return b.slice(i);
 }
 
-// Append a plain line of class cls to the transcript.
+// Append one transcript block of class cls. Each block is its own element, so
+// they stack without a trailing newline leaving a blank row; pre-wrap on the
+// transcript keeps the newlines inside multi-line output.
 function println(cls, text) {
-    const span = document.createElement("span");
-    span.className = cls;
-    span.textContent = text + "\n";
-    transcript.appendChild(span);
+    const div = document.createElement("div");
+    div.className = cls;
+    div.textContent = text;
+    transcript.appendChild(div);
     term.scrollTop = term.scrollHeight;
 }
 
 // Echo a command into the transcript, a "$ " before the first line and a "> "
 // before any continuation lines, the way the shell's PS1/PS2 prompts read.
 function echoCommand(cmd) {
-    const frag = document.createElement("span");
-    frag.className = "entry";
+    const div = document.createElement("div");
+    div.className = "entry";
     cmd.split("\n").forEach((line, i) => {
+        if (i > 0)
+            div.appendChild(document.createTextNode("\n"));
         const ps = document.createElement("span");
         ps.className = "ps";
         ps.textContent = i === 0 ? "$ " : "> ";
-        frag.appendChild(ps);
-        frag.appendChild(document.createTextNode(line + "\n"));
+        div.appendChild(ps);
+        div.appendChild(document.createTextNode(line));
     });
-    transcript.appendChild(frag);
+    transcript.appendChild(div);
     term.scrollTop = term.scrollHeight;
 }
 

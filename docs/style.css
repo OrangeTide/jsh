@@ -80,7 +80,9 @@ header .tag {
 .run:hover { filter: brightness(1.08); }
 .run:disabled { opacity: 0.5; cursor: default; }
 
-/* The terminal: a scrolling transcript with the live prompt at the bottom. */
+/* The terminal: a scrolling transcript with the live prompt at the bottom.
+ * pre-wrap lives on the transcript, not the container, so the source
+ * indentation between the elements here is not rendered as blank lines. */
 .term {
     background: #0c0e14;
     border: 1px solid var(--line);
@@ -88,10 +90,13 @@ header .tag {
     padding: 0.9rem 1.1rem;
     height: 440px;
     overflow-y: auto;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
     cursor: text;
     font-variant-ligatures: none;   /* show -> and && literally, not as ligatures */
+}
+
+#transcript {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 
 .term .sys  { color: var(--muted); }
