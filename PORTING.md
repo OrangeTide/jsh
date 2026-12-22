@@ -181,6 +181,16 @@ obvious link back to the change that caused it. Prefer a modest fixed array or a
 small arena over a large static. The hash cache caps a stored path at `HASHPATH`
 (256) bytes for this reason, and the alias table is a small fixed array.
 
+The caps that set these statics (`ARENA_SIZE`, `MAXLINE`, `MAXALIAS`,
+`ALIAS_NAME_MAX`, `ALIAS_VAL_MAX`, `NHASH`, `HASHPATH`, `MAXVARNAME`, `MAXARGS`,
+`READ_BLOCK`) can each be overridden from the build with `-D`. Building with
+`-DJSH_SMALL` selects a compact profile in one flag, which cuts the bss from
+about 42 KB to about 13 KB (the arena, the alias table and the hash cache are
+most of it); a `-D` on any single cap still wins over the profile. Shrinking a
+cap only narrows a limit (the longest line, the alias count, the longest cached
+path); within those limits the shell behaves the same. The 16-bit DOS target
+builds with `-DJSH_SMALL` for this reason.
+
 ## Adding a platform
 
 1. Decide the model: fork or spawn, and for spawn whether children inherit the
@@ -335,8 +345,10 @@ toolchain:
   linker reports `relocation truncated to fit`. The Makefile puts `-Os` in
   `FLAGS_dos16`, and the `port-%` rule places `$(FLAGS_$*)` after `$(CFLAGS)` so
   a plat's own optimization level wins over the default `-O2`. The static data
-  (arena, alias table, hash cache) is most of the 64 KB data segment, leaving
-  roughly 20 KB for the heap and stack; shrink those statics for more room.
+  (arena, alias table, hash cache) would otherwise be most of the 64 KB data
+  segment, so `FLAGS_dos16` carries `-DJSH_SMALL` to shrink those statics: it
+  brings the bss from about 42 KB down to about 13 KB, leaving comfortable room
+  for the heap and stack.
 - `$(( ))` arithmetic is `int`, so it is 16-bit here: values are limited to the
   -32768..32767 range. Widen the arith type to `long` if that matters.
 - The child spawn is libi86's `spawnvpe(P_WAIT, ...)`, linked with `-li86`,

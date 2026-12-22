@@ -54,10 +54,12 @@ TEST_dos     ?= test-dos.sh
 # --- DOS (16-bit): spawn model, inherited fds, serial. ia16-elf-gcc, real mode.
 #     Needs ia16-elf-gcc on PATH. The small memory model gives a 64 KB code and
 #     a 64 KB data segment; -li86 supplies the DOS _spawn* family. The code must
-#     fit the 64 KB code segment, so it needs -Os (it overflows at -O2). Not run
-#     here. ---
+#     fit the 64 KB code segment, so it needs -Os (it overflows at -O2). JSH_SMALL
+#     selects the compact size profile (smaller arena, alias table and hash
+#     cache), which cuts bss from ~42 KB to ~13 KB and leaves comfortable room in
+#     the 64 KB data segment for the heap and stack. Not run here. ---
 CC_dos16     ?= ia16-elf-gcc
-FLAGS_dos16  ?= -mcmodel=small -Os -DPORT_INHERIT_FDS -DPORT_SERIAL \
+FLAGS_dos16  ?= -mcmodel=small -Os -DJSH_SMALL -DPORT_INHERIT_FDS -DPORT_SERIAL \
                 -DPORT_PATH_SEP="';'" -DPORT_PATH_NOCASE
 OUT_dos16    ?= jsh-dos16.exe
 TEST_dos16   ?= test-dos16.sh

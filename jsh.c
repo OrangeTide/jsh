@@ -175,11 +175,51 @@
  * Macros
  ****************************************************************************/
 
+/*
+ * Size tuning. These caps set the fixed statics that make up almost all of the
+ * bss: the node arena, the alias table and the hash cache (see the bss caution
+ * in PORTING.md). Each can be overridden from the build with -D, so a limited
+ * target can shrink the data segment to fit a small window; defining JSH_SMALL
+ * selects a compact profile in one flag, and a -D on any single cap still wins
+ * over it. Shrinking a cap only narrows a limit (line length, alias count,
+ * cached path length); within those limits the shell behaves the same.
+ */
+#ifdef JSH_SMALL
+# ifndef ARENA_SIZE
+#  define ARENA_SIZE 8192
+# endif
+# ifndef MAXLINE
+#  define MAXLINE 1024
+# endif
+# ifndef MAXALIAS
+#  define MAXALIAS 16
+# endif
+# ifndef ALIAS_VAL_MAX
+#  define ALIAS_VAL_MAX 96
+# endif
+# ifndef NHASH
+#  define NHASH 8
+# endif
+# ifndef HASHPATH
+#  define HASHPATH 64
+# endif
+#endif
+
+#ifndef ARENA_SIZE
 #define ARENA_SIZE 16384
+#endif
+#ifndef MAXVARNAME
 #define MAXVARNAME 32
+#endif
+#ifndef MAXLINE
 #define MAXLINE 2048
+#endif
+#ifndef MAXARGS
 #define MAXARGS  64
+#endif
+#ifndef READ_BLOCK
 #define READ_BLOCK 512   /* reader's read-ahead block for seekable input */
+#endif
 /* No job table (jobs/fg/bg): `cmd &` runs fire-and-forget, reaped at the
  * prompt (POSIX) or at shell exit (the skj-run sandbox, which has no process
  * suspension, so stop/resume job control does not apply). */
@@ -492,9 +532,16 @@ static const char * const builtin_list[] = {
  * runs. The text is not re-quoted, so an alias holds a simple word list;
  * `alias ll='ls -l'` works, embedded quotes in the value do not.
  */
+/* Overridable; see the size-tuning block near the top of the file. */
+#ifndef MAXALIAS
 #define MAXALIAS      64
+#endif
+#ifndef ALIAS_NAME_MAX
 #define ALIAS_NAME_MAX 32
+#endif
+#ifndef ALIAS_VAL_MAX
 #define ALIAS_VAL_MAX 256
+#endif
 struct alias {
     char name[ALIAS_NAME_MAX];
     char value[ALIAS_VAL_MAX];
@@ -3694,8 +3741,13 @@ lookup_builtin(const char *cmd)
  * PATH entry) is not cached and gets walked again each lookup, a quiet miss on
  * a hosted system and a non-issue on the tiny ones the cap is sized for.
  */
+/* Overridable; see the size-tuning block near the top of the file. */
+#ifndef NHASH
 #define NHASH 16
+#endif
+#ifndef HASHPATH
 #define HASHPATH 256			/* a longer resolved path just goes uncached */
+#endif
 static struct {
     char used;
     char name[MAXVARNAME];
