@@ -265,6 +265,12 @@ string, which may contain
 conversions and the usual backslash escapes. The format is reused until the
 arguments run out.
 .TP
+.BI "echo " "[\-n] [arg ...]"
+Write the arguments separated by single spaces, followed by a newline unless
+.B \-n
+is given. The arguments are printed literally; there is no backslash-escape
+processing.
+.TP
 .BR "test " "EXPR, " "[ " "EXPR " ]
 Evaluate the conditional
 .IR EXPR ,

@@ -12,6 +12,17 @@ Unreleased
   evaluates a conditional expression, and alias and unalias define and remove
   command aliases. A command whose first word names an alias has that word
   replaced by the alias text before it runs.
+- Added the echo builtin (echo [-n] arg ...), so output works on a platform that
+  cannot run an external echo. It prints its arguments separated by spaces, with
+  a trailing newline unless -n is given, and does no backslash-escape handling.
+- Added a WebAssembly/WASI port (plat-wasi.c), built with the wasi-sdk clang and
+  run under wasmtime by make test-wasi. WASI has no process creation, so it is a
+  builtins-only shell: an external command reports "not found", while the parser,
+  expansion, control flow, functions, command substitution and output redirection
+  all work, which suits a WebAssembly sandbox or a browser. WASI also has no
+  dup/dup2, so a new capability macro, PORT_CAPTURE_STREAM, captures a $(...) body
+  and a builtin's output redirect through the shell's stdout stream rather than by
+  rebinding fd 1; every builtin's output now goes through that one stream.
 - Added the path builtin to edit PATH by whole entries (path add, prepend, rm,
   set, and a bare path to list). PATH is kept in the platform's native format,
   the entries joined by a separator that is ';' on DOS and Windows (the new

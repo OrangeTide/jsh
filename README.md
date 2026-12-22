@@ -83,10 +83,10 @@ script, redirect it on standard input as shown above.
 ## Built-in commands
 
 `cd`, `pwd`, `exit`, `break [n]`, `continue [n]`, `return [n]`, `local`,
-`export`, `unset`, `set`, `shift`, `read`, `printf`, `test` (and its `[`
-spelling), `which`, `type`, `hash`, `command`, `getopts`, `alias`, `unalias`,
-`path`, `true`, `false`, and `:`. Everything else is an external program, found
-through `PATH`. The man page describes each one.
+`export`, `unset`, `set`, `shift`, `read`, `printf`, `echo`, `test` (and its
+`[` spelling), `which`, `type`, `hash`, `command`, `getopts`, `alias`,
+`unalias`, `path`, `true`, `false`, and `:`. Everything else is an external
+program, found through `PATH`. The man page describes each one.
 
 `set [--] [arg ...]` replaces the positional parameters; option flags (such as
 `set -e`) are not supported, and a bare `set` leaves the parameters unchanged.
@@ -133,15 +133,21 @@ descriptors and exec's; without it a command is launched with a single
 the shell waits on a handle. `PORT_INHERIT_FDS`, `PORT_SERIAL`, and
 `PORT_HAS_RAW_TTY` refine the no-fork case.
 
-The tree ships six plat files: `plat-posix.c` (the host, fork model), `plat-win32.c`
-(spawn model, cross-built with mingw-w64 and tested under wine), `plat-dos.c`
-(serial spawn model, built with Open Watcom and tested under dosbox),
-`plat-dos16.c` (the same model in 16-bit real mode, built with ia16-elf-gcc and
-tested under dosbox), `plat-jos.c` (the JOS kernel), and `plat-skjegg.c` (a
-guest under the skjegg sandbox runner). The last two need headers from their own
-source trees and do not build here. The default `make` builds the host POSIX
-binary; `make test-win32`, `make test-dos`, and `make test-dos16` build and test
-the Windows and DOS binaries.
+The tree ships seven plat files: `plat-posix.c` (the host, fork model),
+`plat-win32.c` (spawn model, cross-built with mingw-w64 and tested under wine),
+`plat-dos.c` (serial spawn model, built with Open Watcom and tested under
+dosbox), `plat-dos16.c` (the same model in 16-bit real mode, built with
+ia16-elf-gcc and tested under dosbox), `plat-wasi.c` (WebAssembly/WASI, built
+with the wasi-sdk clang and run under wasmtime), `plat-jos.c` (the JOS kernel),
+and `plat-skjegg.c` (a guest under the skjegg sandbox runner). The last two need
+headers from their own source trees and do not build here. The default `make`
+builds the host POSIX binary; `make test-win32`, `make test-dos`,
+`make test-dos16`, and `make test-wasi` build and test the other binaries.
+
+WASI has no process creation, so the WASI build runs builtins only: an external
+command reports `not found`. It still runs the parser, expansion, control flow,
+functions, arithmetic, command substitution and output redirection, which makes
+it a self-contained shell for a WebAssembly sandbox or a browser.
 
 `PORTING.md` is the full porting guide: the seam, the capability model, the
 required C library subset, how to add a platform, and notes from each one.

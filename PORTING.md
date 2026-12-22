@@ -49,8 +49,10 @@ onto one of them:
   descriptors the child should see for slots 0, 1 and 2; the shell waits on the
   returned handle. Pipelines flatten into stages and spawn one child each; a
   subshell runs in the shell's own process (no isolation, the accepted degrade
-  without fork). Every no-fork platform (JOS, skjegg, Win32, DOS) uses this one
-  path and differs only inside its own `port_spawn`.
+  without fork). Every no-fork platform (JOS, skjegg, Win32, DOS, WASI) uses
+  this one path and differs only inside its own `port_spawn`. A platform that
+  cannot create a process at all (WASI) still uses it: `port_spawn` just fails,
+  so an external command reports "not found" and the shell runs builtins only.
 
 ## Capability macros
 
@@ -68,6 +70,7 @@ the top of `port.h`; in brief:
 | `PORT_HAVE_KILL` | the platform has a working `port_kill`, so jsh builds a `kill` built-in; without it `kill` is not a built-in and resolves as an external command |
 | `PORT_PATH_SEP` | the PATH entry separator as a char constant; defaults to `':'`, a DOS or Windows port sets `';'` |
 | `PORT_PATH_NOCASE` | the filesystem ignores case, so the `path` built-in compares PATH entries case-insensitively; set on DOS and Windows |
+| `PORT_CAPTURE_STREAM` | the platform has no `dup`/`dup2` to save and restore fd 1 (WASI), so jsh captures a `$(...)` body and a builtin's output redirect through its stdout stream (`jout`), not by rebinding fd 1; use it with `PORT_INHERIT_FDS` |
 
 One derived macro, `PORT_SELF_FD_REBIND`, is set automatically when the shell
 can rebind its own fd and have a child see it (fork, or `PORT_INHERIT_FDS`). It
@@ -137,10 +140,14 @@ these names, either through the usual headers or, under
   `strcpy`, `memcmp`, `memcpy`, `memmove`
 - memory allocation: `malloc`, `calloc`, `realloc`, `free`
 - formatted output: `printf`, `fprintf`, `snprintf`, `puts`, `fputs`,
-  `putchar`, `perror`
+  `fputc`, `perror`
 - conversion: `atoi`, `atol`
 - character classes: `isdigit`, `isalpha`, `isalnum`
 - control: `exit`, `atexit`, `abort`, `setjmp`, `longjmp` (and `jmp_buf`)
+
+A `PORT_CAPTURE_STREAM` platform needs a little more of `<stdio.h>`, since it
+captures through streams rather than descriptors: `open_memstream` for a
+`$(...)` body, and `fopen`/`fclose` for a builtin's output redirect.
 
 Everything else the shell needs from the system, including the whole process
 model, the console, files, pipes and the environment, is reached through the
@@ -326,6 +333,43 @@ toolchain:
 - Run under dosbox by `make test-dos16`, which drives the shell with a script
   fed in by DOS redirection and a tiny ia16-built applet tool (echo, cat, upper,
   penv). The same smoke suite as the 32-bit DOS test passes.
+
+### WASI (`plat-wasi.c`) -- built with the wasi-sdk, run under wasmtime
+
+jsh compiled for `wasm32-wasi` runs under a WASI runtime such as wasmtime, or in
+a browser through a WASI shim. `make port-wasi` builds `jsh.wasm` with the
+wasi-sdk clang (set `WASI_SDK` if it is not at `$(HOME)/wasi-sdk`), and
+`make test-wasi` runs the smoke suite under wasmtime. This is the port that
+exercises the no-process-creation degrade and the `PORT_CAPTURE_STREAM` path.
+Lessons:
+
+- WASI preview1 has no fork and no spawn or exec. `port_spawn` therefore cannot
+  succeed: it reports "cmd: not found" and returns failure, and jsh runs as a
+  builtins-only shell. `port_can_exec` returns 0 for the same reason, so
+  `which`/`type`/`command -v` report every name as not found. This is the same
+  graceful degrade the JOS and skjegg ports show, taken to its limit.
+- WASI has no fd-copy primitive. `dup` and `dup2` are not in wasi-libc (the only
+  fd call, `fd_renumber`, is a move whose destination must already be open), so
+  the shell cannot save fd 1 and restore it around an in-process builtin. The
+  port sets `PORT_CAPTURE_STREAM`, which makes jsh capture a `$(...)` body
+  through an `open_memstream` buffer and redirect a builtin's stdout through a
+  `fopen`'d file, both by swapping the `jout` stream rather than rebinding fd 1.
+  Input redirects and targets other than stdout are not supported there; since
+  nothing can spawn, a builtin's output is the only output there is to capture.
+  `port_dup`/`port_dup2` are defined only to complete the seam and always fail.
+- There are no pipes, so this is a `PORT_SERIAL` port like DOS; a pipeline of
+  external commands cannot run (the stages fail to spawn), but a builtins-only
+  script needs none.
+- `setjmp`/`longjmp` need the compiler's SjLj lowering onto the standard
+  exception-handling proposal: build with `-mllvm -wasm-enable-sjlj -mllvm
+  -wasm-use-legacy-eh=false` and link `-lsetjmp`, and run wasmtime with
+  `-W exceptions=y`. The standard EH (not the legacy opcodes) is what current
+  wasmtime and browsers accept. `getpid` needs `-D_WASI_EMULATED_GETPID` and
+  `-lwasi-emulated-getpid`, since WASI has no process id. The Makefile's
+  `FLAGS_wasi` and `LIBS_wasi` carry all of this.
+- Files, `chdir` and `getcwd` work only within the directories the runtime
+  grants as preopens: wasmtime's `--dir`, or the browser shim's filesystem. The
+  smoke test passes `--dir=.` so the `> file` redirect has somewhere to write.
 
 ### Drive letters and path separators (DOS, Windows)
 
