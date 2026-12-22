@@ -20,7 +20,7 @@
 // / Apache-2.0; see its license files there).
 
 import {
-    WASI, WASIProcExit, OpenFile, File, PreopenDirectory,
+    WASI, WASIProcExit, OpenFile, File, Directory, PreopenDirectory,
 } from "./vendor/browser_wasi_shim/index.js";
 
 // Each entry is loaded into the prompt when its chip is clicked; the user then
@@ -49,9 +49,11 @@ hello world`,
     "variables": `greeting="well met"
 echo "[$greeting]"
 echo "pid is $$, args $#"`,
-    "no externals": `echo "builtins work"
-ls          # not a builtin, so: reported on stderr
-echo "the shell keeps going"`,
+    "files": `mkdir notes
+echo "first note"  > notes/one.txt
+echo "second note" > notes/two.txt
+ls notes
+cat notes/*.txt`,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -121,6 +123,246 @@ let histPos = 0;
     }
 })();
 
+// The demo's /bin. jsh's WASI build cannot spawn, so port_spawn calls the host
+// function "jsh.run" this builds; it runs a small set of file commands against
+// the sandbox filesystem (the preopened directory) and writes to the command's
+// descriptors. A command it does not know returns -1, and jsh reports "not
+// found", exactly as a missing program would. The filesystem lives only for one
+// replay, and the whole session replays each time, so the files a command makes
+// are rebuilt deterministically on the next command.
+function makeBin(wasi) {
+    const enc = new TextEncoder();
+    const dec = new TextDecoder();
+    let mem = null;
+
+    const cstr = (ptr) => {
+        const b = new Uint8Array(mem.buffer);
+        let e = ptr;
+        while (b[e] !== 0) e++;
+        return dec.decode(b.subarray(ptr, e));
+    };
+    const argvOf = (ptr, argc) => {
+        const dv = new DataView(mem.buffer);
+        const a = [];
+        for (let i = 0; i < argc; i++)
+            a.push(cstr(dv.getUint32(ptr + i * 4, true)));
+        return a;
+    };
+    const root = () => wasi.fds[3].dir;		// the preopened Directory
+    const put = (fd, s) => wasi.fds[fd].fd_write(enc.encode(s));
+    const base = (p) => p.split("/").pop();
+
+    // Resolve path to { parent directory, final name }, or null if a directory
+    // along the way is missing. entryAt returns the inode at path, or null.
+    const locate = (path) => {
+        const parts = path.split("/").filter((p) => p !== "" && p !== ".");
+        if (!parts.length)
+            return null;
+        let dir = root();
+        for (let i = 0; i < parts.length - 1; i++) {
+            const e = dir.contents.get(parts[i]);
+            if (!(e instanceof Directory))
+                return null;
+            dir = e;
+        }
+        return { parent: dir, name: parts[parts.length - 1] };
+    };
+    const entryAt = (path) => {
+        const l = locate(path);
+        return l ? l.parent.contents.get(l.name) || null : null;
+    };
+    // Split argv into single-letter flags (-a, -rf) and operands.
+    const parse = (args) => {
+        const flags = new Set(), ops = [];
+        for (const a of args) {
+            if (a.length > 1 && a[0] === "-")
+                for (const c of a.slice(1)) flags.add(c);
+            else
+                ops.push(a);
+        }
+        return { flags, ops };
+    };
+
+    const listDir = (dir, out, all) => {
+        const names = [...dir.contents.keys()]
+            .filter((n) => all || !n.startsWith("."))
+            .sort();
+        if (names.length)
+            put(out, names.join("\n") + "\n");
+    };
+    const rmTree = (dir, name) => {	// remove name under dir, recursively
+        const e = dir.contents.get(name);
+        if (e instanceof Directory)
+            for (const k of [...e.contents.keys()]) rmTree(e, k);
+        dir.contents.delete(name);
+    };
+
+    const cmds = {
+        ls(args, out, err) {
+            const { flags, ops } = parse(args);
+            const targets = ops.length ? ops : ["."];
+            let status = 0;
+            for (const t of targets) {
+                const e = t === "." ? root() : entryAt(t);
+                if (e == null) {
+                    put(err, "ls: " + t + ": No such file or directory\n");
+                    status = 1;
+                } else if (e instanceof Directory) {
+                    if (targets.length > 1) put(out, t + ":\n");
+                    listDir(e, out, flags.has("a"));
+                } else {
+                    put(out, t + "\n");
+                }
+            }
+            return status;
+        },
+        cat(args, out, err) {
+            const { ops } = parse(args);
+            let status = 0;
+            for (const f of ops) {
+                const e = entryAt(f);
+                if (e instanceof File)
+                    wasi.fds[out].fd_write(e.data);
+                else if (e instanceof Directory) {
+                    put(err, "cat: " + f + ": Is a directory\n");
+                    status = 1;
+                } else {
+                    put(err, "cat: " + f + ": No such file or directory\n");
+                    status = 1;
+                }
+            }
+            return status;
+        },
+        touch(args, out, err) {
+            let status = 0;
+            for (const f of parse(args).ops) {
+                const l = locate(f);
+                if (!l) {
+                    put(err, "touch: cannot touch " + f + "\n");
+                    status = 1;
+                } else if (!l.parent.contents.has(l.name)) {
+                    l.parent.contents.set(l.name, new File([]));
+                }
+            }
+            return status;
+        },
+        rm(args, out, err) {
+            const { flags, ops } = parse(args);
+            let status = 0;
+            for (const f of ops) {
+                const l = locate(f);
+                const e = l && l.parent.contents.get(l.name);
+                if (!e) {
+                    if (!flags.has("f")) {
+                        put(err, "rm: " + f + ": No such file or directory\n");
+                        status = 1;
+                    }
+                } else if (e instanceof Directory && !flags.has("r")) {
+                    put(err, "rm: " + f + ": is a directory\n");
+                    status = 1;
+                } else {
+                    rmTree(l.parent, l.name);
+                }
+            }
+            return status;
+        },
+        mkdir(args, out, err) {
+            let status = 0;
+            for (const d of parse(args).ops) {
+                const l = locate(d);
+                if (!l || l.parent.contents.has(l.name)) {
+                    put(err, "mkdir: " + d + ": cannot create directory\n");
+                    status = 1;
+                } else {
+                    l.parent.contents.set(l.name, new Directory(new Map()));
+                }
+            }
+            return status;
+        },
+        rmdir(args, out, err) {
+            let status = 0;
+            for (const d of parse(args).ops) {
+                const l = locate(d);
+                const e = l && l.parent.contents.get(l.name);
+                if (!(e instanceof Directory)) {
+                    put(err, "rmdir: " + d + ": No such directory\n");
+                    status = 1;
+                } else if (e.contents.size) {
+                    put(err, "rmdir: " + d + ": Directory not empty\n");
+                    status = 1;
+                } else {
+                    l.parent.contents.delete(l.name);
+                }
+            }
+            return status;
+        },
+        cp(args, out, err) {
+            const { ops } = parse(args);
+            if (ops.length < 2) {
+                put(err, "usage: cp src dst\n");
+                return 2;
+            }
+            const src = entryAt(ops[0]);
+            if (!(src instanceof File)) {
+                put(err, "cp: " + ops[0] + ": No such file\n");
+                return 1;
+            }
+            const l = locate(ops[1]);
+            const dst = l && l.parent.contents.get(l.name);
+            if (dst instanceof Directory)
+                dst.contents.set(base(ops[0]), new File(src.data));
+            else if (l)
+                l.parent.contents.set(l.name, new File(src.data));
+            else {
+                put(err, "cp: " + ops[1] + ": No such file or directory\n");
+                return 1;
+            }
+            return 0;
+        },
+        mv(args, out, err) {
+            const { ops } = parse(args);
+            if (ops.length < 2) {
+                put(err, "usage: mv src dst\n");
+                return 2;
+            }
+            const sl = locate(ops[0]);
+            const src = sl && sl.parent.contents.get(sl.name);
+            if (!src) {
+                put(err, "mv: " + ops[0] + ": No such file or directory\n");
+                return 1;
+            }
+            const l = locate(ops[1]);
+            const dst = l && l.parent.contents.get(l.name);
+            if (dst instanceof Directory)
+                dst.contents.set(base(ops[0]), src);
+            else if (l)
+                l.parent.contents.set(l.name, src);
+            else {
+                put(err, "mv: " + ops[1] + ": No such file or directory\n");
+                return 1;
+            }
+            sl.parent.contents.delete(sl.name);
+            return 0;
+        },
+    };
+
+    const run = (argvPtr, argc, fd0, fd1, fd2) => {
+        const argv = argvOf(argvPtr, argc);
+        const fn = cmds[base(argv[0])];
+        if (!fn)
+            return -1;			// unknown command: jsh says "not found"
+        const out = fd1 < 0 ? 1 : fd1;
+        const err = fd2 < 0 ? 2 : fd2;
+        try {
+            return fn(argv.slice(1), out, err) | 0;
+        } catch (e) {
+            put(err, base(argv[0]) + ": " + e.message + "\n");
+            return 1;
+        }
+    };
+    return { run, setMemory: (m) => { mem = m; } };
+}
+
 // Run the whole session script in a fresh jsh.wasm, returning jsh's output and
 // exit status. Standard output and standard error share one OpenFile, so its
 // two streams land in one buffer in write order, the way a terminal shows them.
@@ -132,12 +374,15 @@ function runSession(script) {
     const console = new OpenFile(new File([]));  /* stdout and stderr both */
     const fds = [stdin, console, console, new PreopenDirectory(".", new Map())];
     const wasi = new WASI(["jsh", "-i"], [], fds, { debug: false });
+    const bin = makeBin(wasi);
 
     let code = 0;
     try {
         const inst = new WebAssembly.Instance(wasmModule, {
             wasi_snapshot_preview1: wasi.wasiImport,
+            jsh: { run: bin.run },
         });
+        bin.setMemory(inst.exports.memory);
         code = wasi.start(inst);
     } catch (e) {
         if (e instanceof WASIProcExit)
@@ -212,19 +457,20 @@ function commitTurn(prompt1, cmd, chunk) {
     term.scrollTop = term.scrollHeight;
 }
 
-function submit() {
-    if (ended || !wasmModule)
-        return;
-    const cmd = input.value.replace(/\n+$/, "");
-    if (cmd.trim() === "") {
-        input.value = "";
-        fitInput();
-        return;
-    }
+// Is cmd a complete command in the context of the session so far? Append a
+// probe command after it; the probe runs only when cmd is complete. When cmd
+// leaves a compound open, the probe is read as part of it and never runs, so
+// its mark is absent. This tells a multi-line entry where one command ends and
+// the next begins, the way a terminal's PS2 does, without matching error text.
+function isComplete(cmd) {
+    const MARK = "\u0001";
+    const { merged } = runSession(sessionScript + cmd + "\necho '" + MARK + "'\n");
+    return merged.indexOf(MARK) !== -1;
+}
 
-    history.push(cmd);
-    histPos = history.length;
-
+// Run one command as a terminal turn: append it to the session, replay, show
+// its output under the prompt that invited it, and update the live prompt.
+function runTurn(cmd) {
     const prompt1 = curPS1;
     sessionScript += cmd + "\n";
     const { merged, code } = runSession(sessionScript);
@@ -252,9 +498,37 @@ function submit() {
         curPS1 = next;
         setPrompt(next);
     }
+}
 
+function submit() {
+    if (ended || !wasmModule)
+        return;
+    const raw = input.value.replace(/\n+$/, "");
+    if (raw.trim() === "") {
+        input.value = "";
+        fitInput();
+        return;
+    }
     input.value = "";
     fitInput();
+    history.push(raw);
+    histPos = history.length;
+
+    // A multi-line entry may hold several commands or one compound spanning
+    // lines. Run each complete command as its own turn, so separate statements
+    // each get their own prompt and a compound stays a single turn. The last
+    // line always closes the current group, even if it leaves a compound open
+    // (then the turn shows the shell's error, as submitting it alone would).
+    const lines = raw.split("\n");
+    let group = [];
+    for (let i = 0; i < lines.length && !ended; i++) {
+        group.push(lines[i]);
+        if (i === lines.length - 1 || isComplete(group.join("\n"))) {
+            runTurn(group.join("\n"));
+            group = [];
+        }
+    }
+
     input.focus();
 }
 
@@ -280,6 +554,30 @@ function fitInput() {
     input.style.height = input.scrollHeight + "px";
 }
 
+// Ctrl-C: abandon the line being typed. The terminal echoes it with a ^C and
+// gives a fresh prompt; nothing runs, so the shell's state and $? are untouched.
+function cancelLine() {
+    const div = document.createElement("div");
+    div.className = "out";
+    div.appendChild(makePrompt(curPS1));
+    div.appendChild(document.createTextNode(input.value + "^C\n"));
+    transcript.appendChild(div);
+    term.scrollTop = term.scrollHeight;
+    input.value = "";
+    fitInput();
+    histPos = history.length;
+}
+
+// Ctrl-D on an empty line: end of input, so the shell's stdin closes and the
+// session ends, the way typing Ctrl-D at a real prompt would.
+function endByEof() {
+    ended = true;
+    curPS1 = "";
+    setPrompt("");
+    appendSys("[end of input - press Reset to start a new session]");
+    input.disabled = true;
+}
+
 // Wire up the example chips: a click loads the example into the prompt.
 for (const name of Object.keys(EXAMPLES)) {
     const b = document.createElement("button");
@@ -301,6 +599,22 @@ term.addEventListener("click", (e) => {
 
 input.addEventListener("input", fitInput);
 input.addEventListener("keydown", (e) => {
+    // Ctrl-C abandons the current line; Ctrl-D on an empty line ends the
+    // session. Leave Ctrl-C with a selection alone, so copying still works.
+    if (e.ctrlKey && (e.key === "c" || e.key === "C")) {
+        if (window.getSelection().isCollapsed) {
+            e.preventDefault();
+            cancelLine();
+        }
+        return;
+    }
+    if (e.ctrlKey && (e.key === "d" || e.key === "D")) {
+        if (input.value === "") {
+            e.preventDefault();
+            endByEof();
+        }
+        return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         submit();
