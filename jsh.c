@@ -120,10 +120,16 @@
  * that count is positive and the lexer reaches the end of the current line, it
  * pulls the next line and appends it after a '\n' separator, so "for", "while",
  * "if", "case", a group or a funcdef body can be written across lines. The
- * whole compound must still fit in one linebuf (MAXLINE bytes).
+ * whole compound must still fit in one linebuf (MAXLINE bytes). A trailing
+ * backslash is a line continuation too: the lexer pulls the next line in over
+ * the backslash, joining the two with nothing between them.
  *
  * Bugs
  * ----
+ *
+ * [ ] A quoted string must open and close on one line. A newline or a trailing
+ *     backslash inside "..." or '...' is not a line continuation, so a string
+ *     cannot span lines. An unquoted trailing backslash still continues.
  *
  * [ ] Syntax errors in function definitions can leak memory.
  * [ ] The hash cache stores a resolved path only up to HASHPATH (256) bytes and
@@ -1087,6 +1093,38 @@ read_continuation(void)
     return 0;
 }
 
+/*
+ * A backslash at the very end of the line is a line continuation. The reader
+ * stripped the newline, so the backslash sits at the end of linebuf; pull the
+ * next line in over it, joining the two lines with nothing between, so
+ * "echo one\<newline>two" reads as "echo onetwo". The lexer calls this when a
+ * word scan meets a trailing backslash (the next byte is the terminator). On
+ * success lexpos still points at the join, now the first byte of the pulled
+ * line. Returns -1 when no more input follows (EOF, or a string lexed in
+ * place), leaving the backslash in linebuf for the caller to take literally.
+ */
+static int
+read_bs_continuation(void)
+{
+    unsigned base = (unsigned)(lexpos - linebuf);	/* the backslash is here */
+
+    if (lex_from_string)
+        return -1;		/* a string in place is all the input there is */
+    if (last_line)
+        return -1;		/* input is already exhausted */
+    linebuf[base] = '\0';	/* drop the backslash */
+    linebuf_len = base;
+    if (terminal_mode)
+        show_prompt("PS2", cont_prompt);
+    if (xgetline(base) < 0) {
+        linebuf[base] = '\\';	/* nothing followed: put the backslash back */
+        linebuf[base + 1] = '\0';
+        linebuf_len = base + 1;
+        return -1;
+    }
+    return 0;
+}
+
 /*****************************************************************************
  * Bump Allocator
  ****************************************************************************/
@@ -2031,6 +2069,12 @@ lex_one(struct token *tok)
     while (*lexpos == ' ' || *lexpos == '\t')
         lexpos++;
 
+    /* A trailing backslash at a token boundary is a line continuation: pull the
+     * next line in over it and rescan, so the join leaves no empty word. If no
+     * line follows, fall through and the backslash begins a word of its own. */
+    if (*lexpos == '\\' && lexpos[1] == '\0' && read_bs_continuation() == 0)
+        return lex_one(tok);
+
     /* A '#' in command position starts a comment that runs to end of line. The
      * newline itself stays, so it still terminates the statement. A '#' inside
      * a word (foo#bar) is collected by the word scanner and never reaches here. */
@@ -2120,6 +2164,11 @@ lex_one(struct token *tok)
             while (*lexpos && *lexpos != '}')
                 lexpos++;
             if (*lexpos == '}')
+                lexpos++;
+        } else if (*lexpos == '\\' && lexpos[1] == '\0') {
+            /* trailing backslash: a line continuation, so pull the next line
+             * in over it and rescan from the join. If none follows, keep it. */
+            if (read_bs_continuation() != 0)
                 lexpos++;
         } else if (*lexpos == '\\' && lexpos[1]) {
             lexpos += 2;    /* skip escaped char */

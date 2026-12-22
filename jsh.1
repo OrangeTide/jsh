@@ -119,6 +119,9 @@ quotes keep their contents literal. Double quotes keep spaces but still allow
 the
 .B $
 expansions. An unquoted expansion is split into separate words on whitespace.
+An unquoted backslash at the end of a line continues the line: the next line
+joins on with nothing between. A quoted string, by contrast, must open and close
+on one line.
 .PP
 Expansions are applied in this order:
 .IP 1. 4

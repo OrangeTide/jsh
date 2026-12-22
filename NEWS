@@ -2,6 +2,10 @@ NEWS -- user-visible changes in jsh
 
 Unreleased
 
+- A trailing backslash now continues a line: the next line joins on with
+  nothing between, so "echo one\<newline>two" reads as "echo onetwo". A
+  backslash inside a quoted string is still not a continuation; a quoted string
+  must open and close on one line.
 - The PS1 and PS2 prompts now go to standard error instead of standard output,
   as an interactive shell's prompts do, so a redirected standard output no
   longer carries them.
