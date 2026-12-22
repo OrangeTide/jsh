@@ -117,6 +117,12 @@ test-%: port-%
 # Convenience aliases for the host.
 test: test-posix
 
+# Build the browser demo's jsh.wasm into docs/ for local preview. Serve the
+# docs/ directory with any static file server, then open index.html.
+demo: port-wasi
+	cp $(OUT_wasi) docs/jsh.wasm
+	@echo "built docs/jsh.wasm -- serve the docs/ directory to preview"
+
 version:
 	@echo $(VERSION)
 
@@ -154,4 +160,4 @@ clean:
 	rm -f $(OUT_posix) $(OUT_win32) $(OUT_jos) $(OUT_skjegg) $(OUT_dos) \
 	      $(OUT_dos16) $(OUT_wasi) $(DISTNAME).tar.gz
 
-.PHONY: all test version release-check dist install uninstall clean
+.PHONY: all test demo version release-check dist install uninstall clean

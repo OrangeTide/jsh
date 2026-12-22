@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>jsh in the browser</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+
+<header>
+    <h1><span class="dollar">$</span> jsh</h1>
+    <p class="tag">A small Bourne-style shell, compiled to WebAssembly and
+    running in your browser.</p>
+</header>
+
+<div class="intro">
+    <p>jsh names no operating system; it reaches the system through a small
+    seam, and one file implements that seam per platform. This page is the
+    <code>plat-wasi.c</code> build, the same <code>jsh.wasm</code> that runs
+    under wasmtime.</p>
+    <p>WASI has no way to start another program, so this is a builtins-only
+    shell: the parser, variables, arithmetic, control flow, functions, command
+    substitution and redirection all work, but an external command like
+    <code>ls</code> reports <code>not found</code>. Each run feeds the whole
+    script to a fresh shell on standard input.</p>
+    <p>jsh is line-oriented: a compound command such as <code>for</code> or
+    <code>if</code> goes on a single line, with <code>;</code> separating its
+    parts. See the control-flow example.</p>
+</div>
+
+<div class="toolbar">
+    <span class="label">examples:</span>
+    <span id="chips"></span>
+    <button id="run" class="run">Run &#9654;</button>
+</div>
+
+<div class="editor">
+    <textarea id="script" spellcheck="false" autocomplete="off"
+              autocapitalize="off"></textarea>
+</div>
+<div id="console" class="console"></div>
+
+<p class="tag" style="margin-top:0.6rem">
+    Press <span class="kbd">Ctrl</span>+<span class="kbd">Enter</span> to run.
+</p>
+
+<footer>
+    <!-- Set the href below to the jsh repository before publishing. -->
+    Built from <code>jsh.c</code> plus <code>plat-wasi.c</code> with the
+    wasi-sdk clang. WASI bridged by
+    <a href="vendor/browser_wasi_shim/">browser_wasi_shim</a> (MIT /
+    Apache-2.0). No data leaves your browser; the shell runs locally in a
+    WebAssembly sandbox.
+</footer>
+
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
