@@ -2,6 +2,12 @@ NEWS -- user-visible changes in jsh
 
 Unreleased
 
+- The browser demo's /bin now follows cd. Its commands (ls, cat and the rest)
+  resolve relative paths themselves, outside wasi-libc, so they had always acted
+  on the sandbox root and ignored the current directory. The demo build's
+  port_spawn now passes the shell's working directory to the host, so after
+  "cd dir" an "ls" lists that directory. These are demo features, not part of
+  jsh.
 - Added the JSH_SMALL build profile for targets with a tight data segment.
   Building with -DJSH_SMALL selects compact sizes for the fixed statics that
   make up almost all of the bss (the node arena, the alias table and the hash
