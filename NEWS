@@ -1,5 +1,16 @@
 NEWS -- user-visible changes in jsh
 
+Unreleased
+
+- Added the JSH_SMALL build profile for targets with a tight data segment.
+  Building with -DJSH_SMALL selects compact sizes for the fixed statics that
+  make up almost all of the bss (the node arena, the alias table and the hash
+  cache), which cuts the bss from about 42 KB to about 13 KB. Each cap it sets
+  (ARENA_SIZE, MAXLINE, MAXALIAS, ALIAS_VAL_MAX, NHASH, HASHPATH and the rest)
+  can also be overridden on its own with -D. The 16-bit DOS build now uses it.
+  Shrinking a cap only narrows a limit, such as the longest line or the alias
+  count; within those limits the shell behaves the same.
+
 1.2.0 (2026-12-22)
 
 - The browser demo gained a small /bin. Because its WASI build cannot spawn, the
