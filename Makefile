@@ -62,6 +62,25 @@ OUT_dos16    ?= jsh-dos16.exe
 TEST_dos16   ?= test-dos16.sh
 LIBS_dos16   ?= -li86
 
+# --- WASI: spawn model (but WASI cannot spawn), serial, stream capture.
+#     Built with the wasi-sdk clang for wasm32-wasi and run under wasmtime.
+#     WASI has no fork/spawn, so externals report "not found" and jsh is a
+#     builtins-only shell; it has no dup/dup2, so PORT_CAPTURE_STREAM routes a
+#     $(...) and a builtin's output redirect through the stdout stream. Set
+#     WASI_SDK to the install if it is not at $(HOME)/wasi-sdk. ---
+WASI_SDK     ?= $(HOME)/wasi-sdk
+CC_wasi      ?= $(WASI_SDK)/bin/clang
+# setjmp/longjmp on wasm needs LLVM's SjLj lowering (-wasm-enable-sjlj), lowered
+# to the standard exception-handling proposal (-wasm-use-legacy-eh=false) that
+# wasmtime and browsers accept; getpid needs the emulation library (WASI has no
+# pid); _POSIX_C_SOURCE exposes open_memstream under c99.
+FLAGS_wasi   ?= -D_POSIX_C_SOURCE=200809L -D_WASI_EMULATED_GETPID \
+                -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false \
+                -DPORT_INHERIT_FDS -DPORT_SERIAL -DPORT_CAPTURE_STREAM
+OUT_wasi     ?= jsh.wasm
+TEST_wasi    ?= test-wasi.sh
+LIBS_wasi    ?= -lsetjmp -lwasi-emulated-getpid
+
 # --- skjegg: spawn model, explicit fd map. Builds in the skjegg tree only. ---
 CC_skjegg    ?= cc
 FLAGS_skjegg ?= -DPORT_HAVE_KILL
@@ -79,8 +98,9 @@ HDR = port.h
 VERSION := $(shell sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' $(SRC))
 
 DISTFILES = jsh.c port.h plat-posix.c plat-jos.c plat-skjegg.c plat-win32.c \
-            plat-dos.c plat-dos16.c Makefile README.md PORTING.md NEWS jsh.1 \
-            test.sh test-win32.sh test-dos.sh test-dos16.sh
+            plat-dos.c plat-dos16.c plat-wasi.c Makefile README.md PORTING.md \
+            NEWS jsh.1 test.sh test-win32.sh test-dos.sh test-dos16.sh \
+            test-wasi.sh
 DISTNAME  = jsh-$(VERSION)
 
 all: port-posix
@@ -132,6 +152,6 @@ uninstall:
 
 clean:
 	rm -f $(OUT_posix) $(OUT_win32) $(OUT_jos) $(OUT_skjegg) $(OUT_dos) \
-	      $(OUT_dos16) $(DISTNAME).tar.gz
+	      $(OUT_dos16) $(OUT_wasi) $(DISTNAME).tar.gz
 
 .PHONY: all test version release-check dist install uninstall clean

@@ -1,0 +1,173 @@
+/* plat-wasi.c : the WASI port of jsh */
+
+/*
+ * Build with the wasi-sdk clang for wasm32-wasi (runs under wasmtime, or in a
+ * browser through a WASI shim):
+ *   $(WASI_SDK)/bin/clang -std=c99 -Os \
+ *       -DPORT_INHERIT_FDS -DPORT_SERIAL -DPORT_CAPTURE_STREAM \
+ *       jsh.c plat-wasi.c -o jsh.wasm
+ *
+ * WASI preview1 has no process creation: there is no fork, and no spawn or
+ * exec. So this is the spawn model with port_spawn always failing; an external
+ * command reports "not found", and jsh runs as a builtins-only shell, the same
+ * graceful degrade the JOS and skjegg ports show when their spawn cannot carry
+ * what a command needs. There are no pipes either, so PORT_SERIAL.
+ *
+ * WASI also has no fd-copy primitive: dup and dup2 are not implemented in
+ * wasi-libc (its only fd call is a move, fd_renumber), so the shell cannot save
+ * fd 1 and restore it around an in-process builtin. PORT_CAPTURE_STREAM tells
+ * jsh.c to capture a $(...) body and an output redirect of a builtin through
+ * its stdout stream (jout) instead, so this port never needs port_dup or
+ * port_dup2; they are defined only to satisfy the seam and always fail.
+ *
+ * The C library is wasi-libc, reached through the usual <stdio.h> family, so no
+ * PORT_LIBC_FREESTANDING. It is byte clean (no CR/LF translation), so port_init
+ * is empty. Files, chdir and getcwd work within the directories the runtime
+ * grants as preopens (wasmtime's --dir, or the browser shim's filesystem).
+ */
+
+#include "port.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+extern char **environ;
+
+/*************************************************************************
+ * Console
+ *************************************************************************/
+
+void port_init(void)         { }   /* wasi-libc is byte clean; nothing to set */
+int  port_isatty(void)       { return isatty(0); }
+void port_term_raw(void)     { }
+void port_term_restore(void) { }
+
+/*************************************************************************
+ * Process identity, environment, working directory
+ *************************************************************************/
+
+int   port_getpid(void)               { return (int)getpid(); }
+
+/* WASI cannot run an external program, so nothing is executable: which, type
+ * and command -v report every name as not found rather than guess. */
+int   port_can_exec(const char *path)  { (void)path; return 0; }
+
+int
+port_filestat(const char *path)
+{
+    struct stat st;
+    int f;
+
+    if (stat(path, &st) != 0)
+        return 0;
+    f = PORT_F_EXIST;
+    if (S_ISREG(st.st_mode))
+        f |= PORT_F_REG;
+    if (S_ISDIR(st.st_mode))
+        f |= PORT_F_DIR;
+    if (access(path, R_OK) == 0)
+        f |= PORT_F_READ;
+    if (access(path, W_OK) == 0)
+        f |= PORT_F_WRITE;
+    /* No execute on WASI, so PORT_F_EXEC stays clear: test -x is always false. */
+    return f;
+}
+
+char **port_environ(void)             { return environ; }
+int   port_chdir(const char *path)    { return chdir(path); }
+char *port_getcwd(char *buf, int cap) { return getcwd(buf, (size_t)cap); }
+
+/*************************************************************************
+ * Byte and descriptor primitives
+ *************************************************************************/
+
+long port_read(int fd, void *buf, long n)        { return read(fd, buf, (size_t)n); }
+long port_write(int fd, const void *buf, long n) { return write(fd, buf, (size_t)n); }
+int  port_close(int fd)                           { return close(fd); }
+int  port_pipe(int fd[2])                         { (void)fd; return -1; } /* no pipes */
+
+long
+port_lseek(int fd, long off, int whence)
+{
+    return (long)lseek(fd, off,
+                       whence == PORT_SEEK_CUR ? SEEK_CUR : SEEK_SET);
+}
+
+int  port_open_read(const char *path)  { return open(path, O_RDONLY); }
+
+int
+port_open_write(const char *path, int append)
+{
+    int flags = O_WRONLY | O_CREAT | (append ? 0 : O_TRUNC);
+    int fd = open(path, flags, S_IRUSR | S_IWUSR);
+
+    if (fd >= 0 && append)
+        lseek(fd, 0L, SEEK_END);
+    return fd;
+}
+
+/* WASI has no fd-copy primitive. PORT_CAPTURE_STREAM keeps jsh.c from calling
+ * these on this port; they are here only to complete the seam, and fail. */
+int  port_dup(int fd)                  { (void)fd; errno = ENOSYS; return -1; }
+int  port_dup2(int oldfd, int newfd)   { (void)oldfd; (void)newfd; errno = ENOSYS; return -1; }
+
+/*************************************************************************
+ * Wait-status decoding (no child ever runs, so these are nominal)
+ *************************************************************************/
+
+int port_ws_exited(int ws)   { (void)ws; return 1; }
+int port_ws_code(int ws)     { return ws; }
+int port_ws_signaled(int ws) { (void)ws; return 0; }
+int port_ws_termsig(int ws)  { (void)ws; return 0; }
+
+/*************************************************************************
+ * Running a command (spawn model, but WASI cannot spawn)
+ *************************************************************************/
+
+/* WASI preview1 has no process creation, so no external command can run. Report
+ * it the way the seam asks and return failure; jsh falls back to builtins. */
+port_handle
+port_spawn(char **argv, const int fds[3], char **env)
+{
+    (void)fds;
+    (void)env;
+    write(STDERR_FILENO, argv[0], (size_t)strlen(argv[0]));
+    write(STDERR_FILENO, ": not found\n", 12);
+    return 0;
+}
+
+int
+port_wait(port_handle h, int *ws)
+{
+    (void)h;
+    *ws = 0;
+    return 1;
+}
+
+int
+port_reap_nohang(int *ws, port_handle *who)
+{
+    (void)ws;
+    (void)who;
+    return 0;
+}
+
+/*************************************************************************
+ * Temporary files for the serial pipeline (a $(...) uses the stream instead)
+ *************************************************************************/
+
+char *
+port_tmpname(char *buf, int cap)
+{
+    static unsigned seq;
+    int n;
+
+    n = snprintf(buf, (size_t)cap, "jsht%03u.tmp", seq++ % 1000u);
+    if (n <= 0 || n >= cap)
+        return NULL;
+    return buf;
+}
+
+int port_remove(const char *path)     { return remove(path); }
