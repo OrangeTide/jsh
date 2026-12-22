@@ -3,10 +3,18 @@
 // WASI cannot block a page for input without SharedArrayBuffer, which needs
 // COOP/COEP headers GitHub Pages does not send. So the session is kept by
 // replay: every command the user runs is appended to the session script, the
-// whole script is fed to a fresh jsh.wasm, and only the output beyond the
-// previous run is shown. jsh's builtins are deterministic (even $$ is a fixed
-// 42 here), so replaying the earlier commands rebuilds the same variables,
-// functions and state, and the session feels live without any special headers.
+// whole script is fed to a fresh jsh.wasm (run with -i, so jsh prompts even
+// though its input is not a terminal), and only the output beyond the previous
+// run is shown. jsh's builtins are deterministic (even $$ is a fixed 42 here),
+// so replaying the earlier commands rebuilds the same variables, functions and
+// state, and the session feels live without any special headers.
+//
+// The terminal is one text buffer, written the way a cooked tty would be: jsh's
+// standard output and standard error share one stream so they interleave in the
+// order jsh wrote them (PS1 and PS2 among them, since -i sends the prompts to
+// standard error), and the page splices in each typed command right after the
+// prompt that invited it. So the real shell supplies the prompts: setting PS1
+// or PS2 changes what the next line shows.
 //
 // The WASI shim is @bjorn3/browser_wasi_shim 0.4.2, vendored under vendor/ (MIT
 // / Apache-2.0; see its license files there).
@@ -52,15 +60,20 @@ const input = $("input");
 const term = $("term");
 const chipRow = $("chips");
 const resetBtn = $("reset");
+const psSpan = $("ps");
 
 let wasmModule = null;
 let wasmError = null;
 
-// The live session: the commands run so far, and the output the last replay
-// produced (so a new command's output is the part beyond it).
+// The live session: the commands run so far, the merged output the last replay
+// produced (so a new command's output is the part beyond it), and the prompt
+// jsh is currently showing. PS2_DEFAULT is the built-in continuation prompt; a
+// custom PS2 is left to jsh and simply shown as part of the output.
+const PS1_DEFAULT = "$ ";
+const PS2_DEFAULT = "> ";
 let sessionScript = "";
-let prevOut = "";
-let prevErr = "";
+let prevMerged = "";
+let curPS1 = PS1_DEFAULT;
 let ended = false;
 
 // Command recall with the arrow keys.
@@ -81,13 +94,20 @@ let histPos = 0;
     }
     if (wasmError) {
         input.disabled = true;
-        println("sys", "Could not load jsh.wasm: " + wasmError.message);
-        println("hint",
+        appendSys("Could not load jsh.wasm: " + wasmError.message);
+        const hint = document.createElement("div");
+        hint.className = "hint";
+        hint.textContent =
             "This demo needs a recent browser with WebAssembly exception " +
-            "handling (current Chrome, Firefox, or Safari).");
+            "handling (current Chrome, Firefox, or Safari).";
+        transcript.appendChild(hint);
         return;
     }
-    println("sys", "jsh \u2014 a live shell session. Type a command and press Enter.");
+    // Seed the live prompt from jsh itself (an empty session shows just PS1).
+    prevMerged = runSession(sessionScript).merged;
+    curPS1 = trailingPrompt(sessionScript, prevMerged) || PS1_DEFAULT;
+    setPrompt(curPS1);
+    appendSys("jsh - a live shell session. Type a command and press Enter.");
     input.focus();
 
     // ?example=NAME loads an example; add &autorun to run it at once.
@@ -101,16 +121,17 @@ let histPos = 0;
     }
 })();
 
-// Run the whole session script in a fresh jsh.wasm, returning its captured
-// output, error and exit status.
+// Run the whole session script in a fresh jsh.wasm, returning jsh's output and
+// exit status. Standard output and standard error share one OpenFile, so its
+// two streams land in one buffer in write order, the way a terminal shows them.
+// jsh runs with -i, so it writes PS1 and PS2 even though stdin is not a tty.
 function runSession(script) {
     const enc = new TextEncoder();
     const dec = new TextDecoder();
     const stdin = new OpenFile(new File(enc.encode(script)));
-    const stdout = new OpenFile(new File([]));
-    const stderr = new OpenFile(new File([]));
-    const fds = [stdin, stdout, stderr, new PreopenDirectory(".", new Map())];
-    const wasi = new WASI(["jsh"], [], fds, { debug: false });
+    const console = new OpenFile(new File([]));  /* stdout and stderr both */
+    const fds = [stdin, console, console, new PreopenDirectory(".", new Map())];
+    const wasi = new WASI(["jsh", "-i"], [], fds, { debug: false });
 
     let code = 0;
     try {
@@ -122,13 +143,16 @@ function runSession(script) {
         if (e instanceof WASIProcExit)
             code = e.code;
         else
-            return { out: "", err: "jsh crashed: " + e.message + "\n", code: 1 };
+            return { merged: "jsh crashed: " + e.message + "\n", code: 1 };
     }
-    return {
-        out: dec.decode(stdout.file.data),
-        err: dec.decode(stderr.file.data),
-        code,
-    };
+    return { merged: dec.decode(console.file.data), code };
+}
+
+// The live prompt jsh shows at the end of a session: run it again with one more
+// blank line, so jsh prints exactly one further PS1, and that added text is the
+// current prompt. An empty string means jsh exited and shows no prompt.
+function trailingPrompt(script, merged) {
+    return runSession(script + "\n").merged.slice(merged.length);
 }
 
 // The part of b beyond the common prefix it shares with a. With deterministic
@@ -141,37 +165,51 @@ function suffix(a, b) {
     return b.slice(i);
 }
 
-// Append one transcript block of class cls. Each block is its own element, so
-// they stack without a trailing newline leaving a blank row; pre-wrap on the
-// transcript keeps the newlines inside multi-line output.
-function println(cls, text) {
+// Append a system note (not shell output) to the transcript, as its own block.
+function appendSys(text) {
     const div = document.createElement("div");
-    div.className = cls;
+    div.className = "sys";
     div.textContent = text;
     transcript.appendChild(div);
     term.scrollTop = term.scrollHeight;
 }
 
-// Echo a command into the transcript, a "$ " before the first line and a "> "
-// before any continuation lines, the way the shell's PS1/PS2 prompts read.
-function echoCommand(cmd) {
-    const div = document.createElement("div");
-    div.className = "entry";
-    cmd.split("\n").forEach((line, i) => {
-        if (i > 0)
-            div.appendChild(document.createTextNode("\n"));
-        const ps = document.createElement("span");
-        ps.className = "ps";
-        ps.textContent = i === 0 ? "$ " : "> ";
-        div.appendChild(ps);
-        div.appendChild(document.createTextNode(line));
-    });
-    transcript.appendChild(div);
-    term.scrollTop = term.scrollHeight;
+// A prompt span, so prompts read a little apart from what follows them. The ps
+// class preserves the prompt's spaces (white-space: pre), so "$ " keeps its gap.
+function makePrompt(text) {
+    const ps = document.createElement("span");
+    ps.className = "ps";
+    ps.textContent = text;
+    return ps;
 }
 
-function firstWord(cmd) {
-    return cmd.trim().split(/\s+/)[0] || "";
+// Set the live prompt shown on the input row.
+function setPrompt(text) {
+    psSpan.textContent = text;
+}
+
+// Commit one finished command to the transcript, the way a cooked tty shows it:
+// the prompt that invited it, the command the user typed (continuation lines
+// under a PS2 prompt), then jsh's output. jsh also wrote a PS2 to the shared
+// stream before each continuation line it read; those sit at the front of chunk
+// with no output between them, so drop one per continuation line we render.
+function commitTurn(prompt1, cmd, chunk) {
+    const div = document.createElement("div");
+    div.className = "out";
+    const lines = cmd.split("\n");
+    div.appendChild(makePrompt(prompt1));
+    div.appendChild(document.createTextNode(lines[0] + "\n"));
+    let rest = chunk;
+    for (let i = 1; i < lines.length; i++) {
+        div.appendChild(makePrompt(PS2_DEFAULT));
+        div.appendChild(document.createTextNode(lines[i] + "\n"));
+        if (rest.startsWith(PS2_DEFAULT))
+            rest = rest.slice(PS2_DEFAULT.length);
+    }
+    if (rest)
+        div.appendChild(document.createTextNode(rest));
+    transcript.appendChild(div);
+    term.scrollTop = term.scrollHeight;
 }
 
 function submit() {
@@ -187,22 +225,32 @@ function submit() {
     history.push(cmd);
     histPos = history.length;
 
-    echoCommand(cmd);
+    const prompt1 = curPS1;
     sessionScript += cmd + "\n";
+    const { merged, code } = runSession(sessionScript);
+    const diff = suffix(prevMerged, merged);
+    prevMerged = merged;
 
-    const { out, err, code } = runSession(sessionScript);
-    const newOut = suffix(prevOut, out);
-    const newErr = suffix(prevErr, err);
-    prevOut = out;
-    prevErr = err;
-    if (newOut) println("ok", newOut.replace(/\n$/, ""));
-    if (newErr) println("err", newErr.replace(/\n$/, ""));
+    // The diff is this command's output followed by the next prompt jsh wrote;
+    // split that prompt off so it becomes the live one. An empty next prompt
+    // means jsh exited (exit, or an error that ended the shell).
+    const next = trailingPrompt(sessionScript, merged);
+    const chunk = (next && diff.endsWith(next))
+        ? diff.slice(0, diff.length - next.length)
+        : diff;
 
-    if (firstWord(cmd) === "exit") {
+    commitTurn(prompt1, cmd, chunk);
+
+    if (next === "") {
         ended = true;
-        println("sys", "[session ended with status " + code +
-            " \u2014 press Reset to start a new one]");
+        curPS1 = "";
+        setPrompt("");
+        appendSys("[session ended with status " + code +
+            " - press Reset to start a new one]");
         input.disabled = true;
+    } else {
+        curPS1 = next;
+        setPrompt(next);
     }
 
     input.value = "";
@@ -212,16 +260,17 @@ function submit() {
 
 function reset() {
     sessionScript = "";
-    prevOut = "";
-    prevErr = "";
+    prevMerged = runSession(sessionScript).merged;
+    curPS1 = PS1_DEFAULT;
     ended = false;
     history.length = 0;
     histPos = 0;
     transcript.textContent = "";
     input.disabled = false;
     input.value = "";
+    setPrompt(curPS1);
     fitInput();
-    println("sys", "jsh \u2014 a fresh session.");
+    appendSys("jsh - a fresh session.");
     input.focus();
 }
 

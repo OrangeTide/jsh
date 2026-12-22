@@ -100,11 +100,11 @@ header .tag {
 }
 
 .term .sys  { color: var(--muted); }
-.term .err  { color: var(--red); }
-.term .ok   { color: var(--green); }
 .term .hint { color: var(--muted); font-style: italic; }
-.term .entry { color: var(--ink); }
-.term .ps { color: var(--accent); }
+.term .out  { color: var(--ink); }
+/* white-space: pre keeps a prompt's trailing space, so "$ " shows its gap even
+ * on the input row, which is a flex box and not inside the pre-wrap transcript. */
+.term .ps { color: var(--accent); white-space: pre; }
 
 .prompt-row {
     display: flex;
