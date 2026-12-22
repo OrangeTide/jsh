@@ -107,7 +107,23 @@ DISTFILES = jsh.c port.h plat-posix.c plat-jos.c plat-skjegg.c plat-win32.c \
             test-wasi.sh
 DISTNAME  = jsh-$(VERSION)
 
+# --- Optional utilities (cmd/): a small coreutils-like suite, one C file per
+#     utility, built against the same plat seam as the shell. Each utility is
+#     cmd/<name>.c plus the shared cmd/libcmd.c and the lifted cmd/xgetopt.c,
+#     linked with one plat file, so bringing the suite to a platform is still
+#     just its plat-<plat>.c. `make cmd` builds them for the host.
+CMDS     = echo cat pwd env true false ls rm
+CMD_LIB  = cmd/libcmd.c cmd/xgetopt.c
+CMD_HDR  = cmd/libcmd.h cmd/xgetopt.h
+CMD_BINS = $(addprefix cmd/, $(CMDS))
+
 all: port-posix
+
+cmd: $(CMD_BINS)
+
+cmd/%: cmd/%.c $(CMD_LIB) $(CMD_HDR) $(HDR) plat-posix.c
+	$(CC_posix) $(CSTD) $(CFLAGS) $(FLAGS_posix) -I. -o $@ \
+	    $< $(CMD_LIB) plat-posix.c
 
 # Build any platform. $(CC_$*) and friends resolve the stem (posix, win32, ...)
 # to that platform's variables.
@@ -165,6 +181,6 @@ uninstall:
 
 clean:
 	rm -f $(OUT_posix) $(OUT_win32) $(OUT_jos) $(OUT_skjegg) $(OUT_dos) \
-	      $(OUT_dos16) $(OUT_wasi) $(DISTNAME).tar.gz
+	      $(OUT_dos16) $(OUT_wasi) $(DISTNAME).tar.gz $(CMD_BINS)
 
-.PHONY: all test demo version release-check dist install uninstall clean
+.PHONY: all cmd test demo version release-check dist install uninstall clean

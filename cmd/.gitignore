@@ -1,0 +1,6 @@
+# Built utilities are extension-less; the sources are the *.c/*.h/*.md files.
+*
+!*.c
+!*.h
+!*.md
+!.gitignore
