@@ -38,3 +38,33 @@ Deep links: `?example=<name>` loads an example, and `?autorun` runs it on load.
 `.github/workflows/pages.yml` builds `jsh.wasm` and deploys this directory to
 GitHub Pages on a push to `main`. Enable it once under the repository's
 Settings -> Pages by selecting "GitHub Actions" as the source.
+
+## Design notes: the /bin bridge, and how far to take it
+
+The demo build adds one import, `jsh.run`. WASI cannot spawn, so `port_spawn`
+hands a command's `argv`, its three descriptors, and the shell's current
+directory to that host function, and `app.js` runs a small set of file commands
+(`ls`, `cat`, `touch`, `rm`, `mkdir`, `cp`, `mv`) against the shim filesystem.
+The "programs" are JavaScript, not separate `.wasm` files, and the filesystem is
+rebuilt on each deterministic replay, so nothing persists between runs. The
+current directory has to be passed on each call because there is no long-lived
+kernel here to hold it; jsh resolves its own paths through wasi-libc, which
+honors `cd`, but the host `/bin` resolves paths itself and would otherwise
+ignore `cd`.
+
+A fuller "browser OS" is possible and well understood: a JS kernel owning a
+process table (pid, state, cwd, env, fd table), real `.wasm` programs loaded and
+cached as `WebAssembly.Module`s and run as fresh instances, an OPFS-backed
+filesystem for persistence, and a worker per process using `SharedArrayBuffer`
+and `Atomics.wait` for blocking reads, `waitpid`, and out-of-band termination.
+The syscall ABI for that stays close to WASI preview1 with `proc_spawn` and
+`proc_wait` added, the same shape as our one `jsh.run` extension.
+
+We do not pursue that here on purpose. GitHub Pages cannot send the COOP/COEP
+headers a `SharedArrayBuffer` needs, which rules out the worker model and
+blocking stdin, and OPFS plus a module cache would trade the deterministic,
+synchronous replay for async I/O and a much larger harness. The simple
+single-threaded, whole-script model is the right fit for a static page whose job
+is to show jsh, not to be an operating system. None of that lives in `jsh.c`:
+jsh stays the WASI shell it already is, and only this directory's harness would
+grow if the scope ever changed.
