@@ -40,16 +40,16 @@ Unreleased
   file. A pipe or a terminal cannot seek and is still read a byte at a time. A
   new port_lseek seam call does the seeking; a port that cannot seek standard
   input returns -1 and keeps the byte-at-a-time path.
-- Added a 16-bit real-mode DOS port (plat-dos16.c), built with ia16-elf-gcc in
-  the small memory model. It shares the spawn-and-serial model of the 32-bit
-  Open Watcom port. `make port-dos16` links an MZ executable, and
+- Added a 16-bit real-mode DOS platform (plat-dos16.c), built with ia16-elf-gcc
+  in the small memory model. It shares the spawn-and-serial model of the 32-bit
+  Open Watcom build. `make port-dos16` links an MZ executable, and
   `make test-dos16` runs the smoke test under dosbox.
-- Fixed output ordering on the spawn-model ports (Win32, DOS): the shell now
+- Fixed output ordering on the spawn-model platforms (Win32, DOS): the shell now
   flushes its own buffered output before it launches an external command, so a
   builtin's output (from printf, or alias listing a definition) no longer trails
   the output of a later external command in the same session.
 - An input line longer than the 2048-byte limit now aborts with "overflow!"
-  instead of running a truncated line. This changes the spawn-model ports,
+  instead of running a truncated line. This changes the spawn-model platforms,
   whose cooked reader used to truncate; the POSIX reader already aborted.
 
 1.1.0 (2026-12-20)

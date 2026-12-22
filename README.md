@@ -133,7 +133,7 @@ descriptors and exec's; without it a command is launched with a single
 the shell waits on a handle. `PORT_INHERIT_FDS`, `PORT_SERIAL`, and
 `PORT_HAS_RAW_TTY` refine the no-fork case.
 
-The tree ships six ports: `plat-posix.c` (the host, fork model), `plat-win32.c`
+The tree ships six plat files: `plat-posix.c` (the host, fork model), `plat-win32.c`
 (spawn model, cross-built with mingw-w64 and tested under wine), `plat-dos.c`
 (serial spawn model, built with Open Watcom and tested under dosbox),
 `plat-dos16.c` (the same model in 16-bit real mode, built with ia16-elf-gcc and
@@ -144,7 +144,7 @@ binary; `make test-win32`, `make test-dos`, and `make test-dos16` build and test
 the Windows and DOS binaries.
 
 `PORTING.md` is the full porting guide: the seam, the capability model, the
-required C library subset, how to add a platform, and notes from each port.
+required C library subset, how to add a platform, and notes from each one.
 
 ## License
 

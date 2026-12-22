@@ -105,7 +105,7 @@ in-process builtin unredirected.
   regular file a block at a time (both the raw-tty and cooked readers do this
   for a redirected file; an interactive tty and a pipe are not seekable and stay
   byte at a time). Return -1 when the descriptor cannot seek; the reader then
-  falls back to one byte at a time. A port whose standard
+  falls back to one byte at a time. A platform whose standard
   descriptors can carry a text/binary distinction must set standard input to
   binary (as the Win32 and DOS ports do in `port_init`) so the byte counts the
   reader tracks match the file offsets `port_lseek` reports.
@@ -175,11 +175,11 @@ small arena over a large static. The hash cache caps a stored path at `HASHPATH`
 
 ## Porting notes
 
-Kept current as ports are built.
+Kept current as platforms are built.
 
 ### POSIX (`plat-posix.c`) -- built and tested here
 
-The reference port. Fork model, raw-tty line editor, PATH search and the
+The reference platform. Fork model, raw-tty line editor, PATH search and the
 `/bin/sh` fallback in `port_child_exec`. `make` and `make test` build and run
 it; it is the only target exercised by the main test suite. It leaves
 `PORT_HAVE_KILL` unset, so `kill` runs the system `/bin/kill` rather than a
@@ -270,7 +270,7 @@ and getcwd are wired in.
 
 Spawn model with `PORT_INHERIT_FDS` and `PORT_SERIAL`, built with Open Watcom
 (`owcc -b dos4g`) and run under dosbox by `make test-dos`. DOS runs one program
-at a time and has no pipes, so this is the port that exercises the serial path
+at a time and has no pipes, so this is the platform that exercises the serial path
 in `jsh.c`: a pipeline runs stage by stage through temporary files, and a
 `$(...)` is captured the same way. Lessons:
 
@@ -282,7 +282,7 @@ in `jsh.c`: a pipeline runs stage by stage through temporary files, and a
   each write, and that does not survive into a spawned child that inherits the
   raw file handle. `port_open_write` for append therefore does its own
   `lseek(fd, 0, SEEK_END)` so the shared handle is already at end, the way the
-  JOS port does. Without it, `echo a > f; echo b >> f` keeps only `b`.
+  JOS plat file does. Without it, `echo a > f; echo b >> f` keeps only `b`.
 - Everything is opened binary (`O_BINARY`, and `setmode` on 0/1/2) so DOS does
   no CR/LF translation; the cooked reader still treats a stray CR as end of
   line, so a CRLF script redirected in with `jsh < script` reads correctly.
@@ -304,7 +304,7 @@ The same spawn model as `plat-dos.c` (`PORT_INHERIT_FDS` and `PORT_SERIAL`), but
 real-mode 16-bit, built with `ia16-elf-gcc` against its newlib plus libi86.
 `make port-dos16` links an MZ `.exe`, and `make test-dos16` runs the smoke test
 under dosbox (`test-dos16.sh`, the real-mode counterpart of `test-dos.sh`). The
-seam body is almost identical to the 32-bit port; the differences are all in the
+seam body is almost identical to the 32-bit plat file; the differences are all in the
 toolchain:
 
 - Build small model (`-mcmodel=small`): separate 64 KB code and data segments.
@@ -317,7 +317,7 @@ toolchain:
 - `$(( ))` arithmetic is `int`, so it is 16-bit here: values are limited to the
   -32768..32767 range. Widen the arith type to `long` if that matters.
 - The child spawn is libi86's `spawnvpe(P_WAIT, ...)`, linked with `-li86`,
-  used exactly as the Open Watcom port uses its own. The `.exe` retry and the
+  used exactly as the Open Watcom plat file uses its own. The `.exe` retry and the
   append `lseek` are the same.
 - No binary/text mode is set. ia16 newlib does no CR/LF translation on DOS
   (`O_BINARY` is `0x10000`, which does not fit a 16-bit `int`, and there is no
@@ -334,10 +334,10 @@ argument straight to `port_chdir`, and the spawn ports hand `argv` to the libc,
 whose own PATH search understands drive letters. So a drive-qualified path is
 just an ordinary word to the shell: `cd C:/work`, `foo > D:/out.txt` and
 `C:/bin/tool` all flow through untouched, and the libc resolves the drive. The
-shell needs no drive-letter concept, and no port should grow one in the shared
+shell needs no drive-letter concept, and no platform should grow one in the shared
 code.
 
-Two details are worth knowing when driving one of these ports:
+Two details are worth knowing when driving one of these platforms:
 
 - Use `/` as the path separator, not `\`. Backslash is the shell's escape
   character, so `cd C:\work` reaches `chdir` as `C:work`, and inside double
@@ -349,7 +349,7 @@ Two details are worth knowing when driving one of these ports:
   not a per-platform change to the lexer.
 - `PATH` is split on `PORT_PATH_SEP`, not a hardcoded `:`. On these platforms
   `PATH` entries are separated by `;` and each entry carries a drive colon, so
-  a `:`-split would shred them. A DOS or Windows port sets
+  a `:`-split would shred them. A DOS or Windows platform sets
   `-DPORT_PATH_SEP="';'"` (see the Makefile), and `jsh.c` uses that character
   wherever it walks `PATH`: the `which`/`type`/`hash` lookup and the `path`
   built-in. The actual spawn search is the libc's, which already uses the
@@ -360,9 +360,9 @@ The `path` built-in is the portable way to edit `PATH` on a platform whose
 separator is not `:`. A script that writes `PATH=$PATH:dir` bakes in the POSIX
 separator and breaks on DOS; `path add dir` does not. `path` keeps `PATH` in the
 native format and compares `\` equal to `/`, so it is the recommended idiom in a
-script meant to run on more than one of these ports. See jsh.1 for the verbs.
+script meant to run on more than one of these platforms. See jsh.1 for the verbs.
 
 A bare drive letter as a `cd` target (`cd C:`, meaning switch the current
 drive) is a DOS-ism with no POSIX `cd` equivalent. `cd` is just `chdir` here, so
-whether it switches drive is up to the libc. If a port wants that behavior, it
-belongs in that port's `port_chdir`, not in the shared `cd`.
+whether it switches drive is up to the libc. If a platform wants that behavior,
+it belongs in that platform's `port_chdir`, not in the shared `cd`.
