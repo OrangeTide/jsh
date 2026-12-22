@@ -43,26 +43,8 @@ header .tag {
     color: var(--muted);
 }
 
-.intro {
-    margin: 1.5rem 0;
-    padding: 1rem 1.1rem;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-left: 3px solid var(--accent);
-    border-radius: 6px;
-}
-
-.intro p { margin: 0.4rem 0; }
-.intro p:first-child { margin-top: 0; }
-.intro p:last-child { margin-bottom: 0; }
-.intro code {
-    background: var(--panel-2);
-    padding: 0.05em 0.35em;
-    border-radius: 4px;
-    color: var(--accent);
-}
-
 .toolbar {
+    margin-top: 1.5rem;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -98,45 +80,48 @@ header .tag {
 .run:hover { filter: brightness(1.08); }
 .run:disabled { opacity: 0.5; cursor: default; }
 
-.editor {
-    position: relative;
-    background: var(--panel);
+/* The terminal: a scrolling transcript with the live prompt at the bottom. */
+.term {
+    background: #0c0e14;
     border: 1px solid var(--line);
-    border-radius: 8px 8px 0 0;
-    border-bottom: none;
-}
-
-textarea, .console {
+    border-radius: 8px;
+    padding: 0.9rem 1.1rem;
+    height: 440px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    cursor: text;
     font-variant-ligatures: none;   /* show -> and && literally, not as ligatures */
 }
 
-textarea {
-    width: 100%;
-    min-height: 220px;
-    resize: vertical;
+.term .sys  { color: var(--muted); }
+.term .err  { color: var(--red); }
+.term .ok   { color: var(--green); }
+.term .hint { color: var(--muted); font-style: italic; }
+.term .entry { color: var(--ink); }
+.term .ps { color: var(--accent); }
+
+.prompt-row {
+    display: flex;
+    align-items: flex-start;
+}
+
+.input {
+    flex: 1 1 auto;
     background: transparent;
     color: var(--ink);
     border: none;
-    padding: 1rem 1.1rem;
+    padding: 0;
+    margin: 0;
     font: inherit;
+    line-height: inherit;
+    resize: none;
+    overflow: hidden;
     tab-size: 4;
+    font-variant-ligatures: none;
 }
-textarea:focus { outline: none; }
-
-.console {
-    background: #0c0e14;
-    border: 1px solid var(--line);
-    border-radius: 0 0 8px 8px;
-    padding: 0.9rem 1.1rem;
-    min-height: 3rem;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-}
-
-.console .sys { color: var(--muted); }
-.console .err { color: var(--red); }
-.console .ok  { color: var(--green); }
-.console .hint { color: var(--muted); font-style: italic; }
+.input:focus { outline: none; }
+.input:disabled { color: var(--muted); }
 
 footer {
     margin-top: 2.5rem;

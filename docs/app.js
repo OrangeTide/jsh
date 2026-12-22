@@ -1,9 +1,12 @@
-// Drive the WASI build of jsh in the browser. Each run instantiates a fresh
-// jsh.wasm with the editor's text as standard input, captures standard output
-// and error, and prints them. There is no persistent process: WASI has no way
-// to block for interactive input on a page without SharedArrayBuffer (which
-// needs COOP/COEP headers GitHub Pages does not send), so the demo runs a whole
-// script at once, the same as piping a script into a shell.
+// An interactive jsh session in the browser, from the WASI build of jsh.
+//
+// WASI cannot block a page for input without SharedArrayBuffer, which needs
+// COOP/COEP headers GitHub Pages does not send. So the session is kept by
+// replay: every command the user runs is appended to the session script, the
+// whole script is fed to a fresh jsh.wasm, and only the output beyond the
+// previous run is shown. jsh's builtins are deterministic (even $$ is a fixed
+// 42 here), so replaying the earlier commands rebuilds the same variables,
+// functions and state, and the session feels live without any special headers.
 //
 // The WASI shim is @bjorn3/browser_wasi_shim 0.4.2, vendored under vendor/ (MIT
 // / Apache-2.0; see its license files there).
@@ -12,107 +15,63 @@ import {
     WASI, WASIProcExit, OpenFile, File, PreopenDirectory,
 } from "./vendor/browser_wasi_shim/index.js";
 
+// Each entry is loaded into the prompt when its chip is clicked; the user then
+// presses Enter to run it. They lean on state left by earlier commands.
 const EXAMPLES = {
-    "tour": `# jsh runs entirely in your browser, compiled to WebAssembly.
-# Everything here is a shell builtin; there are no external programs.
-
-echo "hello from jsh, running in your browser"
-
-# variables, arithmetic, and command substitution
+    "tour": `echo "hello from jsh, compiled to WebAssembly"
 x=6; y=7
 printf 'x * y = %d\\n' $((x * y))
-
-greeting=$(echo "well met")
-echo "[$greeting]"
-
-# a function with a local variable
-greet() { local msg="hi there"; echo "$msg, $1"; }
-greet world
-`,
-    "control flow": `# a compound command (for, while, if, case) may span several
-# lines, or sit on one line with ; separating its parts.
-
-for word in one two three
+greet() { echo "hi, $1"; }
+greet world`,
+    "a loop": `for word in one two three
 do
     echo "word: $word"
-done
-
-n=1
-while [ $n -le 3 ]
-do
-    printf 'count %d\\n' $n
-    n=$((n + 1))
-done
-
-if [ "$(echo yes)" = yes ]; then echo "the test passed"; fi
-
-case jsh in
-    j*) echo "starts with j" ;;
-    *)  echo "nope" ;;
-esac
-`,
-    "eval": `# eval joins its arguments and runs them as shell input, in the
-# current shell. Quote with single quotes to defer expansion until eval runs.
-
-name=count
-eval "$name=0"          # build and run an assignment: count=0
-eval 'count=$((count + 1)); count=$((count + 1))'
-echo "count is $count"
-
-# eval is handy for running text you assembled at run time
-cmd='echo built at run time'
-eval "$cmd"
-`,
-    "source (.)": `# '.' (dot) reads a file and runs it in the CURRENT shell, so
-# its variables and functions stay defined afterward. Here the file is created
-# first with '>', then sourced -- a round trip entirely inside the sandbox.
-
-echo 'GREETING=hello' > lib.sh
-echo 'greet() { echo "$GREETING, $1"; }' >> lib.sh
-
-. lib.sh                # run lib.sh in this shell
-
-echo "GREETING is $GREETING"
-greet world
-`,
-    "path builtin": `# the 'path' builtin edits PATH by whole entries, portably
-path set /usr/bin
-path add /usr/local/bin
-path add /usr/bin        # already present: no duplicate
-path prepend /opt/bin
-echo "PATH is now:"
-path
-`,
-    "redirection": `# '> file' redirects output away from the terminal, so the
-# first line below is written to a file and does NOT appear in the output;
-# only the second line prints. (Reading the file back would need an external
-# program, which WASI cannot run.)
-echo "this line goes to a file" > saved.txt
-echo "this line prints normally"
-`,
-    "no externals": `# WASI cannot create a process, so external commands do not run.
-echo "this builtin works"
-ls            # not a builtin -> reported on stderr
-cat file.txt  # likewise
-echo "the shell keeps going"
-`,
+done`,
+    "if/case": `n=$(echo 7)
+if [ $n -gt 5 ]; then echo "$n is big"; else echo "$n is small"; fi
+case $n in
+    [0-9]) echo "one digit" ;;
+    *)     echo "more" ;;
+esac`,
+    "eval": `eval 'count=0; count=$((count + 1)); count=$((count + 1))'
+echo "count is now $count"`,
+    "source (.)": `echo 'hello() { echo "hello, $1"; }' > lib.sh
+. lib.sh
+hello world`,
+    "variables": `greeting="well met"
+echo "[$greeting]"
+echo "pid is $$, args $#"`,
+    "no externals": `echo "builtins work"
+ls          # not a builtin, so: reported on stderr
+echo "the shell keeps going"`,
 };
 
 const $ = (id) => document.getElementById(id);
-const editor = $("script");
-const consoleEl = $("console");
-const runBtn = $("run");
+const transcript = $("transcript");
+const input = $("input");
+const term = $("term");
 const chipRow = $("chips");
+const resetBtn = $("reset");
 
 let wasmModule = null;
 let wasmError = null;
+
+// The live session: the commands run so far, and the output the last replay
+// produced (so a new command's output is the part beyond it).
+let sessionScript = "";
+let prevOut = "";
+let prevErr = "";
+let ended = false;
+
+// Command recall with the arrow keys.
+const history = [];
+let histPos = 0;
 
 // Compile jsh.wasm once, up front.
 (async () => {
     try {
         wasmModule = await WebAssembly.compileStreaming(fetch("jsh.wasm"));
     } catch (e) {
-        // compileStreaming can fail on a bad MIME type; fall back to a buffer.
         try {
             const bytes = await (await fetch("jsh.wasm")).arrayBuffer();
             wasmModule = await WebAssembly.compile(bytes);
@@ -121,34 +80,33 @@ let wasmError = null;
         }
     }
     if (wasmError) {
-        runBtn.disabled = true;
-        print("sys", "Could not load jsh.wasm: " + wasmError.message + "\n");
-        print("hint",
+        input.disabled = true;
+        println("sys", "Could not load jsh.wasm: " + wasmError.message);
+        println("hint",
             "This demo needs a recent browser with WebAssembly exception " +
-            "handling (current Chrome, Firefox, or Safari).\n");
+            "handling (current Chrome, Firefox, or Safari).");
         return;
     }
-    if (new URLSearchParams(location.search).has("autorun"))
-        run();
+    println("sys", "jsh \u2014 a live shell session. Type a command and press Enter.");
+    input.focus();
+
+    // ?example=NAME loads an example; add &autorun to run it at once.
+    const q = new URLSearchParams(location.search);
+    const name = q.get("example");
+    if (name && EXAMPLES[name]) {
+        input.value = EXAMPLES[name];
+        fitInput();
+        if (q.has("autorun"))
+            submit();
+    }
 })();
 
-function print(cls, text) {
-    const span = document.createElement("span");
-    span.className = cls;
-    span.textContent = text;
-    consoleEl.appendChild(span);
-}
-
-function run() {
-    if (!wasmModule) return;
-    consoleEl.textContent = "";
-
-    let src = editor.value;
-    if (src.length && !src.endsWith("\n")) src += "\n";
+// Run the whole session script in a fresh jsh.wasm, returning its captured
+// output, error and exit status.
+function runSession(script) {
     const enc = new TextEncoder();
     const dec = new TextDecoder();
-
-    const stdin = new OpenFile(new File(enc.encode(src)));
+    const stdin = new OpenFile(new File(enc.encode(script)));
     const stdout = new OpenFile(new File([]));
     const stderr = new OpenFile(new File([]));
     const fds = [stdin, stdout, stderr, new PreopenDirectory(".", new Map())];
@@ -161,41 +119,152 @@ function run() {
         });
         code = wasi.start(inst);
     } catch (e) {
-        if (e instanceof WASIProcExit) {
+        if (e instanceof WASIProcExit)
             code = e.code;
-        } else {
-            print("err", "jsh crashed: " + e.message + "\n");
-        }
+        else
+            return { out: "", err: "jsh crashed: " + e.message + "\n", code: 1 };
     }
-
-    const out = dec.decode(stdout.file.data);
-    const err = dec.decode(stderr.file.data);
-    if (out) print("ok", out);
-    if (err) print("err", err);
-    if (!out && !err) print("hint", "(no output)\n");
-    print("sys", "\n[jsh exited with status " + code + "]\n");
+    return {
+        out: dec.decode(stdout.file.data),
+        err: dec.decode(stderr.file.data),
+        code,
+    };
 }
 
-// Wire up the example chips.
+// The part of b beyond the common prefix it shares with a. With deterministic
+// replay a is a prefix of b, so this is just the new command's output.
+function suffix(a, b) {
+    if (b.startsWith(a))
+        return b.slice(a.length);
+    let i = 0;
+    while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    return b.slice(i);
+}
+
+// Append a plain line of class cls to the transcript.
+function println(cls, text) {
+    const span = document.createElement("span");
+    span.className = cls;
+    span.textContent = text + "\n";
+    transcript.appendChild(span);
+    term.scrollTop = term.scrollHeight;
+}
+
+// Echo a command into the transcript, a "$ " before the first line and a "> "
+// before any continuation lines, the way the shell's PS1/PS2 prompts read.
+function echoCommand(cmd) {
+    const frag = document.createElement("span");
+    frag.className = "entry";
+    cmd.split("\n").forEach((line, i) => {
+        const ps = document.createElement("span");
+        ps.className = "ps";
+        ps.textContent = i === 0 ? "$ " : "> ";
+        frag.appendChild(ps);
+        frag.appendChild(document.createTextNode(line + "\n"));
+    });
+    transcript.appendChild(frag);
+    term.scrollTop = term.scrollHeight;
+}
+
+function firstWord(cmd) {
+    return cmd.trim().split(/\s+/)[0] || "";
+}
+
+function submit() {
+    if (ended || !wasmModule)
+        return;
+    const cmd = input.value.replace(/\n+$/, "");
+    if (cmd.trim() === "") {
+        input.value = "";
+        fitInput();
+        return;
+    }
+
+    history.push(cmd);
+    histPos = history.length;
+
+    echoCommand(cmd);
+    sessionScript += cmd + "\n";
+
+    const { out, err, code } = runSession(sessionScript);
+    const newOut = suffix(prevOut, out);
+    const newErr = suffix(prevErr, err);
+    prevOut = out;
+    prevErr = err;
+    if (newOut) println("ok", newOut.replace(/\n$/, ""));
+    if (newErr) println("err", newErr.replace(/\n$/, ""));
+
+    if (firstWord(cmd) === "exit") {
+        ended = true;
+        println("sys", "[session ended with status " + code +
+            " \u2014 press Reset to start a new one]");
+        input.disabled = true;
+    }
+
+    input.value = "";
+    fitInput();
+    input.focus();
+}
+
+function reset() {
+    sessionScript = "";
+    prevOut = "";
+    prevErr = "";
+    ended = false;
+    history.length = 0;
+    histPos = 0;
+    transcript.textContent = "";
+    input.disabled = false;
+    input.value = "";
+    fitInput();
+    println("sys", "jsh \u2014 a fresh session.");
+    input.focus();
+}
+
+// Grow the prompt box to fit a multi-line command, back to one row otherwise.
+function fitInput() {
+    input.style.height = "auto";
+    input.style.height = input.scrollHeight + "px";
+}
+
+// Wire up the example chips: a click loads the example into the prompt.
 for (const name of Object.keys(EXAMPLES)) {
     const b = document.createElement("button");
     b.className = "chip";
     b.textContent = name;
     b.addEventListener("click", () => {
-        editor.value = EXAMPLES[name];
-        editor.focus();
+        input.value = EXAMPLES[name];
+        fitInput();
+        input.focus();
     });
     chipRow.appendChild(b);
 }
 
-runBtn.addEventListener("click", run);
-editor.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-        e.preventDefault();
-        run();
-    }
+resetBtn.addEventListener("click", reset);
+term.addEventListener("click", (e) => {
+    if (window.getSelection().isCollapsed && e.target.tagName !== "TEXTAREA")
+        input.focus();
 });
 
-// Start on the example named by ?example=, else the tour.
-const wanted = new URLSearchParams(location.search).get("example");
-editor.value = EXAMPLES[wanted] || EXAMPLES["tour"];
+input.addEventListener("input", fitInput);
+input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        submit();
+        return;
+    }
+    // Arrow-key history, only when not editing a multi-line command.
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") &&
+        input.value.indexOf("\n") === -1 && history.length) {
+        if (e.key === "ArrowUp" && histPos > 0) {
+            histPos--;
+        } else if (e.key === "ArrowDown" && histPos < history.length) {
+            histPos++;
+        } else {
+            return;
+        }
+        e.preventDefault();
+        input.value = histPos < history.length ? history[histPos] : "";
+        fitInput();
+    }
+});

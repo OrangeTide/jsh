@@ -15,42 +15,29 @@
     running in your browser.</p>
 </header>
 
-<div class="intro">
-    <p>jsh names no operating system; it reaches the system through a small
-    seam, and one file implements that seam per platform. This page is the
-    <code>plat-wasi.c</code> build, the same <code>jsh.wasm</code> that runs
-    under wasmtime.</p>
-    <p>WASI has no way to start another program, so this is a builtins-only
-    shell: the parser, variables, arithmetic, control flow, functions, command
-    substitution, redirection, <code>eval</code> and the <code>.</code> (dot)
-    builtin all work, but an external command like <code>ls</code> reports
-    <code>not found</code>. Each run feeds the whole script to a fresh shell on
-    standard input.</p>
-    <p>A compound command such as <code>for</code> or <code>if</code> may span
-    several lines, or sit on one line with <code>;</code> separating its parts.
-    <code>eval</code> runs a string it builds, and <code>.</code> reads a file
-    and runs it in the current shell, so a file written with <code>&gt;</code>
-    can be read back by sourcing it. See the examples.</p>
-    <p>A few features need a real terminal or operating system and so are not
-    shown here: here-documents and <code>exec</code> (which both hand off to an
-    external program), the <code>PS1</code> and <code>PS2</code> prompts, and
-    running a script file or a <code>-c</code> string.</p>
-</div>
-
 <div class="toolbar">
-    <span class="label">examples:</span>
+    <span class="label">try:</span>
     <span id="chips"></span>
-    <button id="run" class="run">Run &#9654;</button>
+    <button id="reset" class="run">Reset</button>
 </div>
 
-<div class="editor">
-    <textarea id="script" spellcheck="false" autocomplete="off"
-              autocapitalize="off"></textarea>
+<div id="term" class="term">
+    <div id="transcript"></div>
+    <div class="prompt-row">
+        <span class="ps" id="ps">$</span>
+        <textarea id="input" class="input" rows="1" spellcheck="false"
+                  autocomplete="off" autocapitalize="off"
+                  autocorrect="off"></textarea>
+    </div>
 </div>
-<div id="console" class="console"></div>
 
 <p class="tag" style="margin-top:0.6rem">
-    Press <span class="kbd">Ctrl</span>+<span class="kbd">Enter</span> to run.
+    This is a live session: each command keeps the shell's variables and
+    functions. <span class="kbd">Enter</span> runs a command;
+    <span class="kbd">Shift</span>+<span class="kbd">Enter</span> adds a line
+    for a multi-line command; <span class="kbd">&#8593;</span> /
+    <span class="kbd">&#8595;</span> recall earlier commands. A click on a
+    <em>try</em> chip loads an example into the prompt.
 </p>
 
 <footer>
