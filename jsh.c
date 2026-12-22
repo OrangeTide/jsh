@@ -88,7 +88,7 @@
  * - Functions (NAME() { list; })
  * - Built-ins: cd, pwd, export, unset, set, true, false, :, break, continue,
  *   return, local, which, type, hash, command, getopts, shift, read, printf,
- *   test (and its [ spelling), alias, unalias, path (and kill where the
+ *   echo, test (and its [ spelling), alias, unalias, path (and kill where the
  *   platform supports it)
  * - export NAME[=value] to pass a variable to child processes
  * - Comments (# to end of line) in command position
@@ -134,7 +134,7 @@
  *     the current function frame)
  * [ ] remaining built-ins: eval, exec, dot (.)
  *     (cd, pwd, export, unset, set, which, type, hash, command, getopts, shift,
- *     read, printf, test/[, alias, unalias, path, break, continue, return,
+ *     read, printf, echo, test/[, alias, unalias, path, break, continue, return,
  *     local, true, false and : are done; kill is a built-in only where the platform
  *     defines PORT_HAVE_KILL, otherwise it resolves as an external command)
  *
@@ -340,6 +340,7 @@ enum builtin {
     B_SHIFT,
     B_READ,
     B_PRINTF,
+    B_ECHO,
     B_TEST,
     B_BRACKET,
     B_ALIAS,
@@ -444,6 +445,7 @@ static const char * const builtin_list[] = {
     [B_SHIFT] = "shift",
     [B_READ] = "read",
     [B_PRINTF] = "printf",
+    [B_ECHO] = "echo",
     [B_TEST] = "test",
     [B_BRACKET] = "[",
     [B_ALIAS] = "alias",
@@ -488,6 +490,16 @@ static char *lexpos; /* current position in linebuf for lexer */
 static int in_funcdef; /* set/clear when entering/leaving funcdef. this changes the allocation between arena and malloc/calloc. */
 static struct func *func_head;
 static int last_status; /* holds most recent exit status from execute_tree */
+
+/*
+ * Builtin output goes through jout, which is normally stdout. A
+ * PORT_CAPTURE_STREAM platform (one with no dup/dup2 to save and restore fd 1,
+ * such as WASI) retargets jout to a memory stream while it captures a $(...)
+ * body or redirects a builtin to a file, so the capture needs no descriptor
+ * juggling. jout stays stdout everywhere else, so the fd-level redirect the
+ * other platforms use still works unchanged.
+ */
+static FILE *jout;
 static int silent_command_count; /* 0 = show return status */
 
 /*
@@ -556,6 +568,8 @@ free_pos_owned(void)
 int
 main(int argc, char *argv[])
 {
+    jout = stdout;	/* builtin output stream; retargeted only during capture */
+
     if (argc > 1 && strcmp(argv[1], "--version") == 0) {
         puts("jsh " JSH_VERSION);
         return 0;
@@ -2559,7 +2573,38 @@ capture_command(const char *text)
     out = arena_alloc(CMDSUB_MAX);
     out[0] = '\0';
 
-#ifdef PORT_SERIAL
+    /* Flush pending builtin output to the real stdout before capture rebinds
+     * fd 1 (or swaps jout), so earlier output cannot leak into this body's. */
+    fflush(jout);
+
+#if defined(PORT_CAPTURE_STREAM)
+    /*
+     * The platform has no dup/dup2 to redirect fd 1 and restore it (WASI), so
+     * capture a builtin's output through the jout stream instead: point jout at
+     * a memory stream, run the body, then copy the bytes back. A command that
+     * tried to spawn cannot here, so all capturable output is a builtin's.
+     */
+    {
+        FILE *save = jout;
+        char *mbuf = NULL;
+        size_t msz = 0;
+        FILE *m = open_memstream(&mbuf, &msz);
+
+        (void)r;		/* the stream path needs no read counter */
+        if (m == NULL)
+            return out;
+        jout = m;
+        execute_tree(tree, 0);
+        jout = save;
+        fclose(m);		/* flush and NUL-terminate mbuf */
+        if (mbuf != NULL) {
+            total = (int)(msz < (size_t)(CMDSUB_MAX - 1) ?
+                          msz : (size_t)(CMDSUB_MAX - 1));
+            memcpy(out, mbuf, (size_t)total);
+            free(mbuf);
+        }
+    }
+#elif defined(PORT_SERIAL)
     /*
      * No pipe on a serial platform: run the body with stdout to a temporary
      * file, then read the file back. The body runs to completion before the
@@ -2578,6 +2623,7 @@ capture_command(const char *text)
         port_dup2(wfd, 1);
         port_close(wfd);
         execute_tree(tree, 0);
+        fflush(jout);		/* push an in-process builtin's output to the file */
         port_dup2(save1, 1);
         port_close(save1);
         rfd = port_open_read(tmp);
@@ -2608,6 +2654,7 @@ capture_command(const char *text)
         port_dup2(p[1], 1);
         port_close(p[1]);
         execute_tree(tree, 0);
+        fflush(jout);		/* push an in-process builtin's output to the pipe */
         port_dup2(save1, 1);	/* write end now closed: the reader sees EOF */
         port_close(save1);
     }
@@ -3172,22 +3219,22 @@ command_describe(int verbose, char **names)
 
         if (lookup_builtin(nm) >= 0) {
             if (verbose)
-                printf("%s is a shell builtin\n", nm);
+                fprintf(jout, "%s is a shell builtin\n", nm);
             else
-                puts(nm);
+                fprintf(jout, "%s\n", nm);
         } else if (findfunc(nm) != NULL) {
             if (verbose)
-                printf("%s is a shell function\n", nm);
+                fprintf(jout, "%s is a shell function\n", nm);
             else
-                puts(nm);
+                fprintf(jout, "%s\n", nm);
         } else if (which_path(nm, path, sizeof path)) {
             if (verbose)
-                printf("%s is %s\n", nm, path);
+                fprintf(jout, "%s is %s\n", nm, path);
             else
-                puts(path);
+                fprintf(jout, "%s\n", path);
         } else {
             if (verbose)
-                printf("%s: not found\n", nm);
+                fprintf(jout, "%s: not found\n", nm);
             last_status = 1;	/* -v prints nothing for a name not found */
         }
     }
@@ -3250,11 +3297,11 @@ del_alias(const char *name)
 static void
 print_alias(const struct alias *a)
 {
-    fputs("alias ", stdout);
-    fputs(a->name, stdout);
-    putchar('=');
-    fputs(a->value, stdout);
-    putchar('\n');
+    fputs("alias ", jout);
+    fputs(a->name, jout);
+    fputc('=', jout);
+    fputs(a->value, jout);
+    fputc('\n', jout);
 }
 
 /*
@@ -3424,17 +3471,17 @@ printf_fmt(const char *fmt, char **argv, int *ai)
         if (*f == '\\') {
             f++;
             switch (*f) {
-            case 'n':  putchar('\n'); break;
-            case 't':  putchar('\t'); break;
-            case 'r':  putchar('\r'); break;
-            case 'a':  putchar('\a'); break;
-            case 'b':  putchar('\b'); break;
-            case 'f':  putchar('\f'); break;
-            case 'v':  putchar('\v'); break;
-            case '0':  putchar('\0'); break;
-            case '\\': putchar('\\'); break;
-            case '\0': putchar('\\'); continue;	/* trailing backslash */
-            default:   putchar('\\'); putchar(*f); break;
+            case 'n':  fputc('\n', jout); break;
+            case 't':  fputc('\t', jout); break;
+            case 'r':  fputc('\r', jout); break;
+            case 'a':  fputc('\a', jout); break;
+            case 'b':  fputc('\b', jout); break;
+            case 'f':  fputc('\f', jout); break;
+            case 'v':  fputc('\v', jout); break;
+            case '0':  fputc('\0', jout); break;
+            case '\\': fputc('\\', jout); break;
+            case '\0': fputc('\\', jout); continue;	/* trailing backslash */
+            default:   fputc('\\', jout); fputc(*f, jout); break;
             }
             f++;
         } else if (*f == '%') {
@@ -3443,7 +3490,7 @@ printf_fmt(const char *fmt, char **argv, int *ai)
 
             f++;
             if (*f == '%') {
-                putchar('%');
+                fputc('%', jout);
                 f++;
                 continue;
             }
@@ -3454,36 +3501,36 @@ printf_fmt(const char *fmt, char **argv, int *ai)
                 (*ai)++;
             switch (conv) {
             case 's':
-                fputs(arg, stdout);
+                fputs(arg, jout);
                 break;
             case 'd': case 'i':
                 snprintf(numbuf, sizeof numbuf, "%ld", atol(arg));
-                fputs(numbuf, stdout);
+                fputs(numbuf, jout);
                 break;
             case 'o':
                 snprintf(numbuf, sizeof numbuf, "%lo", (unsigned long)atol(arg));
-                fputs(numbuf, stdout);
+                fputs(numbuf, jout);
                 break;
             case 'x':
                 snprintf(numbuf, sizeof numbuf, "%lx", (unsigned long)atol(arg));
-                fputs(numbuf, stdout);
+                fputs(numbuf, jout);
                 break;
             case 'X':
                 snprintf(numbuf, sizeof numbuf, "%lX", (unsigned long)atol(arg));
-                fputs(numbuf, stdout);
+                fputs(numbuf, jout);
                 break;
             case 'c':
-                putchar(arg[0]);
+                fputc(arg[0], jout);
                 break;
             default:
-                putchar('%');
-                putchar(conv);
+                fputc('%', jout);
+                fputc(conv, jout);
                 break;
             }
             if (*f)
                 f++;
         } else {
-            putchar(*f++);
+            fputc(*f++, jout);
         }
     }
     return had_conv;
@@ -3745,12 +3792,12 @@ do_path(char *argv[])
             for (q = p; *q && *q != PORT_PATH_SEP; q++)
                 ;
             if (q == p) {
-                putchar('.');		/* an empty entry means the current dir */
+                fputc('.', jout);		/* an empty entry means the current dir */
             } else {
                 for (s = p; s < q; s++)
-                    putchar(*s == '\\' ? '/' : *s);
+                    fputc(*s == '\\' ? '/' : *s, jout);
             }
-            putchar('\n');
+            fputc('\n', jout);
             p = (*q == PORT_PATH_SEP) ? q + 1 : q;
         }
         return 0;
@@ -3858,7 +3905,7 @@ try_builtin(char *argv[])
             char buf[MAXLINE];
 
             if (port_getcwd(buf, sizeof buf)) {
-                printf("%s\n", buf);
+                fprintf(jout, "%s\n", buf);
             } else {
                 fprintf(stderr, "pwd: cannot determine current directory\n");
                 last_status = 1;
@@ -3869,7 +3916,7 @@ try_builtin(char *argv[])
     case B_CONTINUE: /* continue [n]: skip to the next pass of the nth loop */
         if (loop_depth == 0) {
             full_write(STDOUT_FILENO, argv[0], strlen(argv[0]));
-            puts(": only meaningful in a loop");
+            fprintf(jout, ": only meaningful in a loop\n");
             last_status = 1;
         } else {
             int n = argv[1] ? atoi(argv[1]) : 1;
@@ -3885,7 +3932,7 @@ try_builtin(char *argv[])
     case B_RETURN: /* return [n]: leave the current function with status n */
         if (func_depth == 0) {
             full_write(STDOUT_FILENO, argv[0], strlen(argv[0]));
-            puts(": only meaningful in a function");
+            fprintf(jout, ": only meaningful in a function\n");
             last_status = 1;
         } else {
             /* no argument returns the status of the last command run */
@@ -3897,7 +3944,7 @@ try_builtin(char *argv[])
     case B_LOCAL: /* local NAME[=value] ...: declare vars in the function frame */
         if (func_depth == 0) {
             full_write(STDOUT_FILENO, argv[0], strlen(argv[0]));
-            puts(": only meaningful in a function");
+            fprintf(jout, ": only meaningful in a function\n");
             last_status = 1;
         } else {
             int i;
@@ -3922,11 +3969,11 @@ try_builtin(char *argv[])
             if (port_kill((port_handle)atol(argv[1]), status) == 0) {
                 last_status = 0;
             } else {
-                puts("kill: not supported in this build");
+                fprintf(jout, "kill: not supported in this build\n");
                 last_status = 1;
             }
         } else {
-            puts("usage: kill handle [status]");
+            fprintf(jout, "usage: kill handle [status]\n");
             last_status = 1;
         }
         break;
@@ -3937,7 +3984,7 @@ try_builtin(char *argv[])
             int i;
 
             for (i = 0; env[i]; i++)
-                printf("export %s\n", env[i]);
+                fprintf(jout, "export %s\n", env[i]);
             free_env(env);
         } else {
             int i;
@@ -3974,13 +4021,13 @@ try_builtin(char *argv[])
             last_status = 0;
             for (i = 1; argv[i]; i++) {
                 if (lookup_builtin(argv[i]) >= 0) {
-                    printf("%s: shell builtin\n", argv[i]);
+                    fprintf(jout, "%s: shell builtin\n", argv[i]);
                 } else if (findfunc(argv[i]) != NULL) {
-                    printf("%s: shell function\n", argv[i]);
+                    fprintf(jout, "%s: shell function\n", argv[i]);
                 } else if (which_path(argv[i], path, sizeof path)) {
-                    puts(path);
+                    fprintf(jout, "%s\n", path);
                 } else {
-                    printf("%s: not found\n", argv[i]);
+                    fprintf(jout, "%s: not found\n", argv[i]);
                     last_status = 1;
                 }
             }
@@ -3994,13 +4041,13 @@ try_builtin(char *argv[])
             last_status = 0;
             for (i = 1; argv[i]; i++) {
                 if (lookup_builtin(argv[i]) >= 0) {
-                    printf("%s is a shell builtin\n", argv[i]);
+                    fprintf(jout, "%s is a shell builtin\n", argv[i]);
                 } else if (findfunc(argv[i]) != NULL) {
-                    printf("%s is a shell function\n", argv[i]);
+                    fprintf(jout, "%s is a shell function\n", argv[i]);
                 } else if (which_path(argv[i], path, sizeof path)) {
-                    printf("%s is %s\n", argv[i], path);
+                    fprintf(jout, "%s is %s\n", argv[i], path);
                 } else {
-                    printf("%s: not found\n", argv[i]);
+                    fprintf(jout, "%s: not found\n", argv[i]);
                     last_status = 1;
                 }
             }
@@ -4018,11 +4065,11 @@ try_builtin(char *argv[])
 
                 for (i = 0; i < NHASH; i++)
                     if (hashtab[i].used) {
-                        printf("%s\t%s\n", hashtab[i].name, hashtab[i].path);
+                        fprintf(jout, "%s\t%s\n", hashtab[i].name, hashtab[i].path);
                         any = 1;
                     }
                 if (!any)
-                    puts("hash: table empty");
+                    fprintf(jout, "hash: table empty\n");
             } else if (strcmp(argv[1], "-r") == 0) {
                 hash_clear();		/* forget every remembered lookup */
             } else {
@@ -4031,7 +4078,7 @@ try_builtin(char *argv[])
                 for (i = 1; argv[i]; i++) {
                     hash_remove(argv[i]);
                     if (!which_path(argv[i], path, sizeof path)) {
-                        printf("%s: not found\n", argv[i]);
+                        fprintf(jout, "%s: not found\n", argv[i]);
                         last_status = 1;
                     }
                 }
@@ -4095,6 +4142,24 @@ try_builtin(char *argv[])
                 if (!printf_fmt(argv[1], argv, &ai))
                     break;
             } while (argv[ai] != NULL);
+            last_status = 0;
+        }
+        break;
+    case B_ECHO: /* echo [-n] [arg ...]: write the args separated by spaces */
+        {
+            int i = 1, nflag = 0;
+
+            if (argv[1] != NULL && strcmp(argv[1], "-n") == 0) {
+                nflag = 1;	/* -n drops the trailing newline */
+                i = 2;
+            }
+            for (; argv[i] != NULL; i++) {
+                fputs(argv[i], jout);
+                if (argv[i + 1] != NULL)
+                    fputc(' ', jout);
+            }
+            if (!nflag)
+                fputc('\n', jout);
             last_status = 0;
         }
         break;
@@ -4438,13 +4503,14 @@ collect_pipe_stages(struct node *n, struct node **stages, int max, int ns)
 }
 #endif
 
-#ifdef PORT_SELF_FD_REBIND
+#if defined(PORT_SELF_FD_REBIND) && !defined(PORT_CAPTURE_STREAM)
 /*
  * Apply one redirect to the shell's own descriptors: open the file and bind it
  * onto the target with dup2. The caller saves and restores the target around
  * this, since it mutates the shell's fds. Used by the fork model (in a forked
  * child, or around a builtin) and by a no-fork platform whose spawned children
- * inherit the shell's descriptors.
+ * inherit the shell's descriptors. A PORT_CAPTURE_STREAM platform has no dup2
+ * and redirects a builtin through the jout stream instead, so it is left out.
  */
 static int
 do_redir(struct node *n)
@@ -4969,6 +5035,9 @@ execute_tree(struct node *n, int forked_flag)
         }
 
     case N_REDIR:
+        /* Flush pending builtin output before a redirect rebinds fd 1 (or swaps
+         * jout), so earlier output lands on the real stdout, not the target. */
+        fflush(jout);
 #ifdef PORT_HAVE_FORK
         if (!forked_flag && is_special_builtin(n)) {
             /* a builtin runs in the shell: save the fd, redirect, run, restore */
@@ -4978,6 +5047,7 @@ execute_tree(struct node *n, int forked_flag)
 
             if (do_redir(n)) return 127;
             rc = execute_tree(n->redir.cmd, 0);
+            fflush(jout);	/* push an in-process builtin's output to the file */
             port_dup2(saved, target);
             port_close(saved);
             return rc;
@@ -4996,6 +5066,39 @@ execute_tree(struct node *n, int forked_flag)
         }
         if (do_redir(n)) port_child_exit(127);
         return execute_tree(n->redir.cmd, 1);
+#elif defined(PORT_CAPTURE_STREAM)
+        /*
+         * No dup to save and restore fd 1, so an output redirect to stdout
+         * retargets the jout stream to the file for the inner command; a
+         * builtin's output is the only in-process output, since a spawn cannot
+         * run here. Other targets and input redirects have no stream to
+         * retarget and are not supported on this platform.
+         */
+        {
+            int target = n->redir.fd < 0 ?
+                redir_default_fd(n->redir.rtype) : n->redir.fd;
+
+            (void)forked_flag;
+            if ((n->redir.rtype == T_GREAT || n->redir.rtype == T_DGREAT) &&
+                target == STDOUT_FILENO) {
+                FILE *save = jout;
+                FILE *f = fopen(n->redir.file,
+                                n->redir.rtype == T_DGREAT ? "a" : "w");
+
+                if (f == NULL) {
+                    perror(n->redir.file);
+                    return last_status = 127;
+                }
+                jout = f;
+                rc = execute_tree(n->redir.cmd, 0);
+                fflush(jout);
+                jout = save;
+                fclose(f);
+                return last_status = rc;
+            }
+            fprintf(stderr, "jsh: only '> file' output redirection works here\n");
+            return last_status = 127;
+        }
 #elif defined(PORT_SELF_FD_REBIND)
         /*
          * No fork, but the shell can rebind its own fds and a spawned child
@@ -5017,6 +5120,7 @@ execute_tree(struct node *n, int forked_flag)
                 return last_status = 127;
             }
             rc = execute_tree(n->redir.cmd, 0);
+            fflush(jout);	/* push an in-process builtin's output to the file */
             if (saved >= 0) {
                 port_dup2(saved, target);
                 port_close(saved);

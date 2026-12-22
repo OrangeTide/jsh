@@ -64,6 +64,15 @@
  *                     "c:/bin" are the same directory. Left unset, the compare
  *                     is case-sensitive (POSIX).
  *
+ *   PORT_CAPTURE_STREAM  Set it where the platform has no dup/dup2 to save fd 1
+ *                     and restore it (WASI). jsh then captures a $(...) body and
+ *                     an output redirect of a builtin by retargeting its stdout
+ *                     stream (jout) to a memory stream or a file, rather than
+ *                     rebinding fd 1. Since such a platform also cannot spawn, a
+ *                     builtin's output is the only output there is to capture.
+ *                     Use it with PORT_INHERIT_FDS. Input redirects and targets
+ *                     other than stdout are not supported under it.
+ *
  * jsh.c also uses one derived macro, PORT_SELF_FD_REBIND, set below whenever the
  * shell can rebind its own fd and have a child see the change (fork, or
  * inherited fds). It selects the in-process redirection strategy: dup2 the

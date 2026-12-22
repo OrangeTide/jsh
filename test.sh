@@ -50,6 +50,8 @@ check_file() {
 
 # Words and quoting
 check 'echo'            'echo hello world'                  'hello world'
+check 'echo -n'         'echo -n ab; echo cd'               'abcd'
+check 'echo empty'      'echo'                              ''
 check 'single quote'    "echo 'a  b'"                       'a  b'
 check 'double quote'    'x=hi; echo "$x there"'             'hi there'
 check 'field split'     'v="a b   c"; for w in $v; do echo [$w]; done' '[a]
