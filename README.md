@@ -88,8 +88,8 @@ exits with the status of the last command it ran.
 `cd`, `pwd`, `exit`, `break [n]`, `continue [n]`, `return [n]`, `local`,
 `export`, `unset`, `set`, `shift`, `read`, `printf`, `echo`, `test` (and its
 `[` spelling), `which`, `type`, `hash`, `command`, `getopts`, `alias`,
-`unalias`, `path`, `true`, `false`, and `:`. Everything else is an external
-program, found through `PATH`. The man page describes each one.
+`unalias`, `path`, `eval`, `.` (dot), `true`, `false`, and `:`. Everything else
+is an external program, found through `PATH`. The man page describes each one.
 
 `set [--] [arg ...]` replaces the positional parameters; option flags (such as
 `set -e`) are not supported, and a bare `set` leaves the parameters unchanged.
@@ -110,7 +110,7 @@ build leaves it unset, so `kill` there runs the system `/bin/kill`.
 - Filename (pathname) globbing on the command line. The `*`, `?`, and `[...]`
   metacharacters are matched only in `case` patterns, not expanded against
   the filesystem.
-- The built-ins `eval`, `exec`, and `.` (dot).
+- The `exec` built-in.
 - Pipeline negation with a leading `!`. A `!` is an ordinary word character,
   so `[ a != b ]` works but `! cmd` runs a command named `!`.
 - Backquote `` `cmd` `` substitution. Use `$(cmd)` instead.

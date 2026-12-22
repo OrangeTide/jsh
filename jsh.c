@@ -88,8 +88,8 @@
  * - Functions (NAME() { list; })
  * - Built-ins: cd, pwd, export, unset, set, true, false, :, break, continue,
  *   return, local, which, type, hash, command, getopts, shift, read, printf,
- *   echo, test (and its [ spelling), alias, unalias, path (and kill where the
- *   platform supports it)
+ *   echo, test (and its [ spelling), alias, unalias, path, eval, . (dot) (and
+ *   kill where the platform supports it)
  * - export NAME[=value] to pass a variable to child processes
  * - Comments (# to end of line) in command position
  * - && / || short-circuit lists
@@ -139,11 +139,12 @@
  *     for the call's arguments and a local-variable frame per call
  * [x] variables, both global and local (the `local` built-in declares names in
  *     the current function frame)
- * [ ] remaining built-ins: eval, exec, dot (.)
+ * [ ] remaining built-ins: exec
  *     (cd, pwd, export, unset, set, which, type, hash, command, getopts, shift,
- *     read, printf, echo, test/[, alias, unalias, path, break, continue, return,
- *     local, true, false and : are done; kill is a built-in only where the platform
- *     defines PORT_HAVE_KILL, otherwise it resolves as an external command)
+ *     read, printf, echo, test/[, alias, unalias, path, eval, . (dot), break,
+ *     continue, return, local, true, false and : are done; kill is a built-in
+ *     only where the platform defines PORT_HAVE_KILL, otherwise it resolves as
+ *     an external command)
  *
  * References
  * ----------
@@ -357,6 +358,8 @@ enum builtin {
     B_KILL,
 #endif
     B_SET,
+    B_EVAL,
+    B_DOT,
     B_TRUE,
     B_FALSE,
     B_COLON,
@@ -463,10 +466,9 @@ static const char * const builtin_list[] = {
     [B_KILL] = "kill",
 #endif
     [B_SET] = "set",
+    [B_EVAL] = "eval", [B_DOT] = ".",
     [B_TRUE] = "true", [B_FALSE] = "false", [B_COLON] = ":",
 /* Not yet implemented:
- * [B_DOT] = ".",
- * [B_EVAL] = "eval",
  * [B_EXEC] = "exec",
  */
 };
@@ -494,6 +496,8 @@ static const char *input_str; /* non-NULL: read the script from this string (-c)
 static unsigned input_str_pos;/* next byte of input_str the reader will take */
 static int open_blocks;	/* compound blocks whose closer is not yet parsed; while
                          * positive the reader pulls continuation lines */
+static int lex_from_string; /* parsing a string in place (eval, .): never pull
+                             * continuation lines from the outer input */
 static int last_line; /* xgetline() has seen an EOF, or user has typed "exit" */
 static int terminal_mode; /* true if standard input is an interactive terminal */
 static struct token cur_tok;    /* current token */
@@ -1046,6 +1050,8 @@ read_continuation(void)
 {
     unsigned base = linebuf_len;
 
+    if (lex_from_string)
+        return -1;		/* a string in place is all the input there is */
     if (last_line)
         return -1;		/* input is already exhausted */
     if (base + 1 >= MAXLINE)
@@ -4026,6 +4032,133 @@ do_path(char *argv[])
     return 0;
 }
 
+/*
+ * run_text - parse and run shell text in the current shell, for eval and the
+ * dot command. The text is scanned in place; lex_from_string keeps the lexer
+ * from pulling outer continuation lines, so an unterminated compound reports a
+ * syntax error here rather than swallowing the next line of real input. A local
+ * setjmp catches that error, since the parser's normal landing pad belongs to a
+ * p_program call that has already returned. The whole text is parsed into one
+ * tree above the caller's arena mark and reclaimed afterward, so, like command
+ * substitution, it is bounded by the arena. Returns the status of the last
+ * command, or 2 on a parse error.
+ */
+static int
+run_text(const char *text)
+{
+    char *save_lexpos = lexpos;
+    struct token save_cur = cur_tok, save_peek = peek_tok;
+    int save_have = have_peek, save_blocks = open_blocks;
+    int save_strf = lex_from_string, mark = arena_off;
+    jmp_buf save_jmp;
+    struct node *tree;
+
+    memcpy(save_jmp, j_parser_top, sizeof j_parser_top);
+    lexpos = (char *)text;
+    have_peek = 0;
+    open_blocks = 0;
+    lex_from_string = 1;
+    if (setjmp(j_parser_top) == 0) {
+        tree = p_list();
+        execute_tree(tree, 0);
+    } else {
+        last_status = 2;	/* syntaxerror already printed the reason */
+    }
+    arena_off = mark;		/* reclaim the text's parse tree */
+    memcpy(j_parser_top, save_jmp, sizeof j_parser_top);
+    lex_from_string = save_strf;
+    lexpos = save_lexpos;
+    cur_tok = save_cur;
+    peek_tok = save_peek;
+    have_peek = save_have;
+    open_blocks = save_blocks;
+    return last_status;
+}
+
+/*
+ * do_eval - the eval built-in. Joins its arguments with single spaces into one
+ * string and runs it as shell input. With no arguments it does nothing and
+ * succeeds.
+ */
+static int
+do_eval(char *argv[])
+{
+    int i, len = 0;
+    char *buf, *p;
+
+    if (argv[1] == NULL)
+        return 0;
+    for (i = 1; argv[i]; i++)
+        len += (int)strlen(argv[i]) + 1;	/* +1 for a separator or the NUL */
+    buf = arena_alloc(len);
+    p = buf;
+    for (i = 1; argv[i]; i++) {
+        if (i > 1)
+            *p++ = ' ';
+        strcpy(p, argv[i]);
+        p += strlen(argv[i]);
+    }
+    *p = '\0';
+    return run_text(buf);
+}
+
+/*
+ * do_source - the dot (.) built-in: read a file and run it in the current
+ * shell. The whole file is read into memory and run as one text, so its parse
+ * tree is bounded by the arena like eval's. The optional operands after the
+ * file name are not installed as positional parameters; the file sees the
+ * caller's parameters unchanged. Returns the status of the last command, 2 on a
+ * parse error, or 1 if the file cannot be opened or read.
+ */
+static int
+do_source(char *argv[])
+{
+    int fd, cap = 1024, len = 0, status;
+    long n;
+    char *buf;
+
+    if (argv[1] == NULL) {
+        fprintf(stderr, ".: filename argument required\n");
+        return 2;
+    }
+    fd = port_open_read(argv[1]);
+    if (fd < 0) {
+        perror(argv[1]);
+        return 1;
+    }
+    buf = malloc(cap);
+    if (buf == NULL) {
+        port_close(fd);
+        return 1;
+    }
+    for (;;) {
+        if (len + 1 >= cap) {		/* keep room for the NUL */
+            char *nb = realloc(buf, cap *= 2);
+            if (nb == NULL) {
+                free(buf);
+                port_close(fd);
+                return 1;
+            }
+            buf = nb;
+        }
+        n = port_read(fd, buf + len, cap - 1 - len);
+        if (n < 0) {
+            perror(argv[1]);
+            free(buf);
+            port_close(fd);
+            return 1;
+        }
+        if (n == 0)
+            break;
+        len += (int)n;
+    }
+    port_close(fd);
+    buf[len] = '\0';
+    status = run_text(buf);
+    free(buf);
+    return status;
+}
+
 static int
 try_builtin(char *argv[])
 {
@@ -4457,6 +4590,12 @@ try_builtin(char *argv[])
         break;
     case B_PATH: /* path [add|prepend|rm|set dir ...]: edit PATH portably */
         last_status = do_path(argv);
+        break;
+    case B_EVAL: /* eval arg ...: run the joined arguments as shell input */
+        last_status = do_eval(argv);
+        break;
+    case B_DOT: /* . file: read and run a file in the current shell */
+        last_status = do_source(argv);
         break;
     case B_COMMAND:
         /* `command NAME ...` is intercepted before here, in execute_tree, which

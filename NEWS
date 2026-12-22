@@ -2,6 +2,11 @@ NEWS -- user-visible changes in jsh
 
 Unreleased
 
+- Added the eval and . (dot) builtins. eval joins its arguments and runs them
+  as shell input in the current shell. The dot command reads a file and runs it
+  in the current shell, so a sourced file's variables and functions persist.
+  Both run multi-line input, bounded like command substitution by the node
+  arena.
 - A compound command (for, while, if, case, a group, or a function body) may
   now span several input lines, not just one line with ';' separators. While a
   compound is still open the reader pulls continuation lines, and an interactive

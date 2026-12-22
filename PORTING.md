@@ -154,8 +154,9 @@ model, the console, files, pipes and the environment, is reached through the
 seam, not the C library, so a platform supplies it in its plat file.
 
 The node arena is a fixed 16 KB static buffer, so a platform needs no heap for
-parsing; `malloc`/`calloc`/`free` are used only for variables, function bodies
-and the `set` parameter array.
+parsing; `malloc`/`calloc`/`realloc`/`free` are used only for variables,
+function bodies, the `set` parameter array, and the buffer the `.` (dot)
+built-in reads a sourced file into.
 
 When you add static data to `jsh.c` (a table, a fixed buffer, a larger cache),
 watch the total bss. A freestanding loader may map the image into a fixed page

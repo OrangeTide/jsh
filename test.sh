@@ -276,6 +276,28 @@ check 'path rm'          'export PATH=/a:/b:/c; path rm /b; path' '/a
 /c'
 check 'path set'         'export PATH=/x:/y; path set /only; path' '/only'
 
+# eval runs its joined arguments as shell input, in the current shell.
+check 'eval echo'        'eval echo hi there'                'hi there'
+check 'eval defers'      "eval 'a=2; b=3; echo \$((a + b))'" '5'
+check 'eval sets var'    "eval 'v=42'; echo \$v"             '42'
+check 'eval statements'  "eval 'echo one; echo two'"         'one
+two'
+check 'eval no args'     'eval; echo done'                   'done'
+check 'eval syntax err'  'eval "while"; echo rc=$?'          'missing do in while
+rc=2'
+
+# The dot command reads a file and runs it in the current shell. A file is
+# written, sourced, then its variable and function are used in the parent.
+srcfile=$(mktemp)
+trap 'rm -f "$scfile" "$srcfile"' EXIT
+printf 'V=sourced\ngreet() { echo "hi $1"; }\nfor n in 1 2\ndo\n  echo "line $n"\ndone\n' \
+	> "$srcfile"
+check 'dot sources' ". $srcfile; echo \$V; greet world" 'line 1
+line 2
+sourced
+hi world'
+check 'dot missing' '. /no/such/jsh/file 2>/dev/null; echo rc=$?' 'rc=1'
+
 # Multi-line compound commands: the reader pulls continuation lines while a
 # compound is open, so for/while/if/case/funcdef may span several lines.
 check 'multiline for' 'for i in a b c

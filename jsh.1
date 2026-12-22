@@ -397,6 +397,17 @@ are not supported, and a bare
 .B set
 leaves the parameters unchanged.
 .TP
+.BI eval " arg ..."
+Join the arguments with single spaces and run the result as shell input in the
+current shell.
+.TP
+.BI . " file"
+Read
+.I file
+and run its commands in the current shell, so its variables and function
+definitions persist. The file sees the caller's positional parameters
+unchanged.
+.TP
 .BR true ", " false ", " :
 Set the exit status without running a program:
 .B true
@@ -433,12 +444,9 @@ echo $((2 + 3 * 4))
 .B jsh
 does not implement command-line filename globbing, backquote
 .RB \(lq "`cmd`" \(rq
-substitution, or the built-ins
-.BR eval ,
-.BR exec ,
-and the
-.B .
-(dot) command. Use
+substitution, or the
+.B exec
+built-in. Use
 .B $(cmd)
 in place of backquotes.
 .PP
