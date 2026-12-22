@@ -3,6 +3,8 @@
 #ifndef LIBCMD_H
 #define LIBCMD_H
 
+#include <stddef.h>     /* NULL, for the cmd_warn contract below */
+
 /* The program's short name (the basename of argv[0]), for diagnostics. */
 const char *cmd_basename(const char *argv0);
 

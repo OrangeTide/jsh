@@ -108,22 +108,26 @@ DISTFILES = jsh.c port.h plat-posix.c plat-jos.c plat-skjegg.c plat-win32.c \
 DISTNAME  = jsh-$(VERSION)
 
 # --- Optional utilities (cmd/): a small coreutils-like suite, one C file per
-#     utility, built against the same plat seam as the shell. Each utility is
-#     cmd/<name>.c plus the shared cmd/libcmd.c and the lifted cmd/xgetopt.c,
-#     linked with one plat file, so bringing the suite to a platform is still
-#     just its plat-<plat>.c. `make cmd` builds them for the host.
-CMDS     = echo cat pwd env true false ls rm
-CMD_LIB  = cmd/libcmd.c cmd/xgetopt.c
-CMD_HDR  = cmd/libcmd.h cmd/xgetopt.h
-CMD_BINS = $(addprefix cmd/, $(CMDS))
+#     utility. They reuse the shell's seam (port.h) for the primitives it
+#     already exposes and add cmd/portx.h, a small extension seam the shell does
+#     not need (mkdir, rename, ...). Each utility is cmd/<name>.c plus the shared
+#     cmd/libcmd.c and the lifted cmd/xgetopt.c, linked with the host plat file
+#     and the extension plat file cmd/platx-posix.c. Bringing the suite to a
+#     platform is thus its plat-<plat>.c (already needed for jsh) plus a small
+#     cmd/platx-<plat>.c. `make cmd` builds them for the host.
+CMDS      = echo cat pwd env true false ls rm mkdir mv
+CMD_LIB   = cmd/libcmd.c cmd/xgetopt.c
+CMD_PLATX = cmd/platx-posix.c
+CMD_HDR   = cmd/libcmd.h cmd/xgetopt.h cmd/portx.h
+CMD_BINS  = $(addprefix cmd/, $(CMDS))
 
 all: port-posix
 
 cmd: $(CMD_BINS)
 
-cmd/%: cmd/%.c $(CMD_LIB) $(CMD_HDR) $(HDR) plat-posix.c
+cmd/%: cmd/%.c $(CMD_LIB) $(CMD_PLATX) $(CMD_HDR) $(HDR) plat-posix.c
 	$(CC_posix) $(CSTD) $(CFLAGS) $(FLAGS_posix) -I. -o $@ \
-	    $< $(CMD_LIB) plat-posix.c
+	    $< $(CMD_LIB) $(CMD_PLATX) plat-posix.c
 
 # Build any platform. $(CC_$*) and friends resolve the stem (posix, win32, ...)
 # to that platform's variables.

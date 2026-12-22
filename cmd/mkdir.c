@@ -1,0 +1,22 @@
+/* mkdir.c : create each named directory. */
+
+#include "libcmd.h"
+#include "portx.h"
+
+int
+main(int argc, char **argv)
+{
+    const char *prog = cmd_basename(argv[0]);
+    int i, rc = 0;
+
+    if (argc < 2) {
+        cmd_warn(prog, "usage: mkdir dir...", NULL);
+        return 2;
+    }
+    for (i = 1; i < argc; i++)
+        if (portx_mkdir(argv[i]) < 0) {
+            cmd_warn(prog, "cannot create", argv[i]);
+            rc = 1;
+        }
+    return rc;
+}

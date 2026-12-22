@@ -12,11 +12,21 @@ already carries a platform seam for exactly this problem: `jsh.c` names no
 operating system and reaches the system only through the `port_*` functions in
 `../port.h`, which one `plat-<name>.c` implements per platform.
 
-The suite reuses that seam. Each utility and the shared library call `port_*`,
-not libc, so bringing the whole suite to a platform is the same one file the
-shell already needs: its `plat-<plat>.c`. Write that once and the shell and
-every utility build against it. On a hosted system the seam is a thin wrapper
-over libc, so nothing is lost there either.
+The suite reuses that seam, in two parts. Most of what a utility needs is
+already in `../port.h`, the shell's seam, so the utility calls those `port_*`
+functions directly: byte and descriptor I/O, opening files, reading
+directories, the environment, the working directory, removing a file. The small
+remainder the shell itself never needs lives in a separate extension seam,
+`portx.h` (creating a directory, renaming a file, and more as the suite grows).
+Keeping the two apart means a new utility never disturbs the shell: a new
+primitive is added to `portx.h` and the `platx-*.c` files, not to `port.h` and
+the shell's plat files.
+
+Bringing the suite to a platform is therefore the one `plat-<plat>.c` the shell
+already needs, plus a small `platx-<plat>.c` for the extension seam. The
+utilities and the shared library themselves never get edited per platform. On a
+hosted system both seams are thin wrappers over libc, so nothing is lost there
+either.
 
 ## Layout
 
@@ -26,8 +36,12 @@ over libc, so nothing is lost there either.
   reinventing: a basename for diagnostics, a write-all that resumes a short
   write, a one-line error reporter, and a read-to-write copy loop. All built on
   the seam.
+- `portx.h` -- the extension seam the shell does not have: the `portx_*`
+  functions the utilities need beyond `port.h`.
+- `platx-posix.c` -- the POSIX implementation of `portx.h`. One `platx-<plat>.c`
+  per platform, built alongside the shell's `plat-<plat>.c`.
 - One `.c` per utility: `echo`, `cat`, `pwd`, `env`, `true`, `false`, `ls`,
-  `rm`.
+  `rm`, `mkdir`, `mv`.
 
 ## Building
 
@@ -49,21 +63,25 @@ ls -a | cat
 `ls` needs the directory-reading seam (`port_opendir`/`port_readdir`), so it
 builds only where the platform sets `PORT_HAVE_GLOB`.
 
-## What the seam already covers, and what it does not
+## Which seam each utility uses
 
-The present utilities need only what the seam already exposes: `port_read`,
-`port_write`, `port_open_read`, `port_close`, `port_getcwd`, `port_environ`,
-`port_opendir`/`port_readdir`/`port_closedir`, and `port_remove`.
+From `port.h` (the shell seam): `echo`, `cat`, `pwd`, `env`, `true`, `false`
+use the byte, file and environment primitives; `ls` adds the directory reader;
+`rm` adds `port_remove`.
+
+From `portx.h` (the extension seam): `mkdir` uses `portx_mkdir`, `mv` uses
+`portx_rename`.
+
+## Adding more
 
 Utilities worth adding next split into two groups.
 
-Need no seam change (just more C): `cp` (open read, open write, copy), `rmdir`
-(remove with a directory check through `port_filestat`), `wc`, `head`, `tail`,
-and `cut`.
+Need no new seam primitive, just more C over what both seams already expose:
+`cp` (open read, open write, copy), `rmdir` (remove with a directory check
+through `port_filestat`), `wc`, `head`, `tail`, and `cut`.
 
-Need a small seam addition, to be designed when we get there: `mv`
-(`port_rename`), `mkdir` (`port_mkdir`), `sleep` (`port_sleep`), and a long
-`ls -l` or a `stat` (a richer file-stat that reports size, mode and mtime,
-where `port_filestat` reports only a predicate bitmask today). Each of these
-grows `port.h` and every `plat-*.c`, so they are a deliberate step, not a
-drive-by.
+Need a small addition to the extension seam, designed when we get there:
+`sleep` (`portx_sleep`), and a long `ls -l` or a `stat` (a richer file-stat
+that reports size, mode and mtime, where `port_filestat` reports only a
+predicate bitmask today). These grow `portx.h` and each `platx-*.c`, and leave
+the shell and its plat files untouched.
