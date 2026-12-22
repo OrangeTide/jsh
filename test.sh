@@ -430,6 +430,39 @@ do
 done' 'p
 q'
 
+# Globbing runs in a temp directory holding a known set of names, so the matches
+# and their order are fixed. An absolute jsh path, since check_glob cd's away.
+case $jsh in
+/*) jshabs=$jsh ;;
+*)  jshabs=$PWD/$jsh ;;
+esac
+globdir=$(mktemp -d)
+trap 'rm -f "$scfile" "$srcfile"; rm -rf "$globdir"' EXIT
+( cd "$globdir" && : > alpha && : > beta && : > gamma && : > .dot &&
+  mkdir d && : > d/one.txt && : > d/two.txt )
+check_glob() {	# NAME INPUT EXPECTED -- run INPUT in the glob dir
+	name=$1
+	got=$(cd "$globdir" && printf '%s\n' "$2" | "$jshabs" 2>&1)
+	if [ "$got" = "$3" ]; then
+		pass=$((pass + 1))
+	else
+		fail=$((fail + 1))
+		printf 'FAIL: %s\n  input:    %s\n  expected: %s\n  got:      %s\n' \
+			"$name" "$2" "$3" "$got"
+	fi
+}
+check_glob 'glob star'      'echo *'        'alpha beta d gamma'
+check_glob 'glob prefix'    'echo a*'       'alpha'
+check_glob 'glob middle'    'echo *a*'      'alpha beta gamma'
+check_glob 'glob question'  'echo ????a'    'alpha gamma'
+check_glob 'glob class'     'echo [ab]*'    'alpha beta'
+check_glob 'glob dir'       'echo d/*.txt'  'd/one.txt d/two.txt'
+check_glob 'glob no match'  'echo zzz*'     'zzz*'
+check_glob 'glob quoted'    'echo "*"'      '*'
+check_glob 'glob escaped'   'echo \*'       '*'
+check_glob 'glob dotfile'   'echo .*'       '.dot'
+check_glob 'glob var'       "p='a*'; echo \$p"   'alpha'
+
 # --version prints "jsh <version>" from the @version line and exits
 want="jsh $(sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' jsh.c)"
 got=$("$jsh" --version)

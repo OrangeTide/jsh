@@ -2,6 +2,14 @@ NEWS -- user-visible changes in jsh
 
 Unreleased
 
+- Command-line globbing. The patterns *, ? and [...] in a word's last path
+  component are expanded against the filesystem, so "echo *" lists the current
+  directory and "rm *.tmp" works. A quoted or escaped metacharacter stays
+  literal, a pattern that matches nothing is left unchanged, and a leading dot
+  is matched only by an explicit dot. It is built where the platform can read a
+  directory (PORT_HAVE_GLOB): the POSIX and WASI builds, not the DOS or 16-bit
+  builds. Globbing needs the new port_opendir / port_readdir / port_closedir
+  seam.
 - A trailing backslash now continues a line: the next line joins on with
   nothing between, so "echo one\<newline>two" reads as "echo onetwo". A
   backslash inside a quoted string is still not a continuation; a quoted string

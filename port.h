@@ -73,6 +73,14 @@
  *                     Use it with PORT_INHERIT_FDS. Input redirects and targets
  *                     other than stdout are not supported under it.
  *
+ *   PORT_HAVE_GLOB    Set it where the platform can list a directory, so jsh
+ *                     expands the pathname patterns *, ? and [...] on the
+ *                     command line against the filesystem. It then needs the
+ *                     port_opendir / port_readdir / port_closedir seam below.
+ *                     Left unset, jsh compiles its globbing out and a pattern
+ *                     is passed through literally, which suits a tiny platform
+ *                     with no directory reader.
+ *
  * jsh.c also uses one derived macro, PORT_SELF_FD_REBIND, set below whenever the
  * shell can rebind its own fd and have a child see the change (fork, or
  * inherited fds). It selects the in-process redirection strategy: dup2 the
@@ -217,6 +225,20 @@ long port_lseek(int fd, long off, int whence);
  * port_open_write truncates an existing file unless append is nonzero. */
 int  port_open_read(const char *path);
 int  port_open_write(const char *path, int append);
+
+/*
+ * Directory listing, for command-line globbing. Built only where PORT_HAVE_GLOB
+ * is set. port_opendir returns an opaque handle, or NULL if path is not a
+ * readable directory. port_readdir returns the next entry's name (including "."
+ * and ".."), valid until the next call on that handle, or NULL at the end.
+ * port_closedir releases the handle.
+ */
+#ifdef PORT_HAVE_GLOB
+typedef struct port_dir port_dir;
+port_dir   *port_opendir(const char *path);
+const char *port_readdir(port_dir *d);
+void        port_closedir(port_dir *d);
+#endif
 
 /* A pipe, or -1 if the platform has none (a PORT_SERIAL platform may). */
 int  port_pipe(int fd[2]);

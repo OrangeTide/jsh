@@ -5,8 +5,9 @@ subset of the POSIX shell. Compared with the original V7 Bourne shell it adds
 shell functions with `local` variables, arithmetic expansion `$((...))`, and
 the `$(...)` command-substitution syntax, while keeping the V7 control
 structures (`if`, `case`, `for`, `while`, `until`), `&&`/`||` lists, pipelines,
-and here-documents; it leaves out command-line globbing, backtick substitution,
-`[[ ]]`, arrays, and job control. The shell is one hand-written file, `jsh.c`,
+and here-documents; it leaves out backtick substitution, `[[ ]]`, arrays, and
+job control. It does command-line globbing (`*`, `?`, `[...]`) where the
+platform supports reading a directory. The shell is one hand-written file, `jsh.c`,
 a recursive-descent parser with no dependencies beyond a C99 compiler and a
 standard C library; a thin platform file (see Porting below) supplies the OS
 specifics.
@@ -84,6 +85,9 @@ exits with the status of the last command it ran.
 - Substitution: command substitution `$(cmd)` and arithmetic `$((expr))`.
 - Word handling: single quotes, double quotes, backslash escapes, and field
   splitting on whitespace for unquoted expansions.
+- Pathname globbing: `*`, `?`, and `[...]` in a word's last path component are
+  expanded against the filesystem (where the platform can read a directory). A
+  pattern that matches nothing is left unchanged.
 - Background commands with a trailing `&`.
 
 ## Built-in commands
@@ -110,9 +114,6 @@ build leaves it unset, so `kill` there runs the system `/bin/kill`.
 
 ## Not yet implemented
 
-- Filename (pathname) globbing on the command line. The `*`, `?`, and `[...]`
-  metacharacters are matched only in `case` patterns, not expanded against
-  the filesystem.
 - Pipeline negation with a leading `!`. A `!` is an ordinary word character,
   so `[ a != b ]` works but `! cmd` runs a command named `!`.
 - Backquote `` `cmd` `` substitution. Use `$(cmd)` instead.

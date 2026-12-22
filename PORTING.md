@@ -71,6 +71,7 @@ the top of `port.h`; in brief:
 | `PORT_PATH_SEP` | the PATH entry separator as a char constant; defaults to `':'`, a DOS or Windows port sets `';'` |
 | `PORT_PATH_NOCASE` | the filesystem ignores case, so the `path` built-in compares PATH entries case-insensitively; set on DOS and Windows |
 | `PORT_CAPTURE_STREAM` | the platform has no `dup`/`dup2` to save and restore fd 1 (WASI), so jsh captures a `$(...)` body and a builtin's output redirect through its stdout stream (`jout`), not by rebinding fd 1; use it with `PORT_INHERIT_FDS` |
+| `PORT_HAVE_GLOB` | the platform can list a directory, so jsh expands the pathname patterns `*`, `?` and `[...]`; it then needs the `port_opendir` / `port_readdir` / `port_closedir` seam. Left unset, globbing is compiled out and a pattern passes through literally |
 
 One derived macro, `PORT_SELF_FD_REBIND`, is set automatically when the shell
 can rebind its own fd and have a child see it (fork, or `PORT_INHERIT_FDS`). It
@@ -120,6 +121,12 @@ in-process builtin unredirected.
   `port_open_write`/`port_open_read`. The here-document opens the file for
   reading and removes it at once, so where the system allows deleting an open
   file nothing is left behind.
+- **Directory listing** (only where `PORT_HAVE_GLOB` is set): `port_opendir`,
+  `port_readdir`, `port_closedir`. They back command-line globbing and wrap the
+  platform's directory reader (`opendir`/`readdir` on POSIX and WASI).
+  `port_readdir` returns each entry name, `.` and `..` included, and the matcher
+  filters those; a plat may return them or not. Leave `PORT_HAVE_GLOB` unset and
+  omit these three where the platform has no directory reader.
 - **Wait status**: `port_ws_exited`, `port_ws_code`, `port_ws_signaled`,
   `port_ws_termsig`. The wait calls fill an `int` whose encoding is the
   platform's own; jsh reads it only through these four.

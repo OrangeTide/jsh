@@ -6,8 +6,9 @@
  * A subset of the POSIX shell for tiny systems. Beyond the V7 Bourne shell it
  * adds functions with local variables, $(( )) arithmetic and the $( ) command
  * substitution syntax (no V7 backticks); it keeps the V7 control structures,
- * && / || lists, until, pipelines and here-documents, and omits command-line
- * globbing, [[ ]], arrays and job control.
+ * && / || lists, until, pipelines and here-documents, and omits [[ ]], arrays
+ * and job control. Command-line globbing (*, ?, [...]) is done where the
+ * platform sets PORT_HAVE_GLOB.
  * Implemented as a hand-written recursive descent parser.
  *
  * Grammar
@@ -98,6 +99,8 @@
  * - Brace groups { list; }
  * - Command substitution $(cmd)
  * - Arithmetic expansion $((expr))
+ * - Pathname globbing (*, ? and [...] in a word's last component, where the
+ *   platform sets PORT_HAVE_GLOB)
  *
  * What we skip (vs POSIX sh / bash)
  * ----------------------------------
@@ -3122,6 +3125,179 @@ capture_command(const char *text)
 }
 
 /*
+ * Per-byte expansion mask bits, recorded alongside each expanded byte for the
+ * callers that split and glob. A byte may carry either, both, or neither.
+ */
+#define M_SPLIT 1	/* from an unquoted expansion, so it may split on IFS */
+#define M_GLOB  2	/* unquoted, so a *, ? or [ here is a glob metacharacter */
+
+#ifdef PORT_HAVE_GLOB
+/*
+ * Command-line globbing. jsh expands *, ? and [...] in the last path component
+ * of a word against the filesystem; any leading directory component is used
+ * literally. A metacharacter counts only where its mask byte has M_GLOB, so a
+ * quoted or backslash-escaped *, ? or [ stays literal. A pattern that matches
+ * nothing is left unchanged, as POSIX directs.
+ */
+
+/* Is there an active glob metacharacter in field[0..len)? */
+static int
+has_glob(const char *field, const char *fmask, int len)
+{
+    int k;
+
+    for (k = 0; k < len; k++)
+        if ((fmask[k] & M_GLOB) &&
+            (field[k] == '*' || field[k] == '?' || field[k] == '['))
+            return 1;
+    return 0;
+}
+
+/*
+ * Match the NUL-terminated name against the pattern pat[0..plen), where pat[k]
+ * is a metacharacter only when pmask[k] has M_GLOB. A recursive matcher, like
+ * glob_match, but length-bounded and mask-aware.
+ */
+static int
+glob1(const char *pat, const char *pmask, int plen, const char *str)
+{
+    int pi = 0;
+
+    while (pi < plen) {
+        char c = pat[pi];
+        int meta = (pmask[pi] & M_GLOB);
+
+        if (meta && c == '*') {
+            if (++pi == plen)
+                return 1;		/* trailing '*' matches the rest */
+            for (;;) {
+                if (glob1(pat + pi, pmask + pi, plen - pi, str))
+                    return 1;
+                if (*str == '\0')
+                    return 0;
+                str++;
+            }
+        } else if (meta && c == '?') {
+            if (*str == '\0')
+                return 0;
+            pi++;
+            str++;
+        } else if (meta && c == '[') {
+            int j = pi + 1, neg = 0, matched = 0;
+
+            if (j < plen && (pat[j] == '!' || pat[j] == '^')) {
+                neg = 1;
+                j++;
+            }
+            while (j < plen && pat[j] != ']') {
+                if (j + 2 < plen && pat[j + 1] == '-' && pat[j + 2] != ']') {
+                    if ((unsigned char)*str >= (unsigned char)pat[j] &&
+                        (unsigned char)*str <= (unsigned char)pat[j + 2])
+                        matched = 1;
+                    j += 3;
+                } else {
+                    if (*str == pat[j])
+                        matched = 1;
+                    j++;
+                }
+            }
+            if (j < plen && pat[j] == ']')
+                j++;
+            if (*str == '\0' || matched == neg)
+                return 0;
+            pi = j;
+            str++;
+        } else {
+            if (*str != c)
+                return 0;
+            pi++;
+            str++;
+        }
+    }
+    return *str == '\0';
+}
+
+static int
+glob_cmp(const void *a, const void *b)
+{
+    return strcmp(*(const char * const *)a, *(const char * const *)b);
+}
+
+/*
+ * Expand the field field[0..len) (with its mask fmask) against the filesystem,
+ * appending each matching path to argv. Returns the number of fields appended,
+ * or 0 when the field has no active metacharacter in its last component or when
+ * nothing matches, in which case the caller emits the literal field.
+ */
+static int
+glob_expand(const char *field, const char *fmask, int len,
+            char **argv, int *argc, int max)
+{
+    char dir[MAXLINE];
+    const char *pat, *pmask, *name;
+    int slash = -1, k, plen, prefixlen, first, added = 0, dl;
+    port_dir *d;
+
+    if (!has_glob(field, fmask, len))
+        return 0;
+    for (k = 0; k < len; k++)
+        if (field[k] == '/')
+            slash = k;
+    prefixlen = slash + 1;			/* through the last '/', or 0 */
+    pat = field + prefixlen;
+    pmask = fmask + prefixlen;
+    plen = len - prefixlen;
+    if (!has_glob(pat, pmask, plen))
+        return 0;				/* metachar only in a dir prefix */
+
+    if (prefixlen == 0) {
+        dir[0] = '.';
+        dir[1] = '\0';
+    } else if (prefixlen == 1) {
+        dir[0] = '/';				/* "/pat": the root directory */
+        dir[1] = '\0';
+    } else {
+        dl = prefixlen - 1;			/* drop the trailing '/' */
+        if (dl >= MAXLINE)
+            dl = MAXLINE - 1;
+        memcpy(dir, field, dl);
+        dir[dl] = '\0';
+    }
+
+    d = port_opendir(dir);
+    if (d == NULL)
+        return 0;				/* unreadable: leave it literal */
+
+    first = *argc;
+    while ((name = port_readdir(d)) != NULL && *argc < max) {
+        int nl;
+        char *w;
+
+        /* A leading dot matches only an explicit dot in the pattern, and "."
+         * and ".." are never produced by a wildcard. */
+        if (name[0] == '.' && !(plen > 0 && pat[0] == '.'))
+            continue;
+        if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+            continue;
+        if (!glob1(pat, pmask, plen, name))
+            continue;
+        nl = (int)strlen(name);
+        w = arena_alloc(prefixlen + nl + 1);
+        memcpy(w, field, prefixlen);
+        memcpy(w + prefixlen, name, nl);
+        w[prefixlen + nl] = '\0';
+        argv[(*argc)++] = w;
+        added++;
+    }
+    port_closedir(d);
+
+    if (added > 1)
+        qsort(argv + first, added, sizeof *argv, glob_cmp);
+    return added;
+}
+#endif /* PORT_HAVE_GLOB */
+
+/*
  * expand_string - expand variables and process quoting in a word.
  *
  * Quoting rules:
@@ -3161,9 +3337,11 @@ restart:
     plen = baselen;
     quoting = 0;
     /*
-     * EMITF records, alongside each byte, whether it may be split on IFS:
-     * only bytes from an unquoted expansion (flag 1). Literal and quoted bytes
-     * (flag 0) never split. Callers that do not split pass maskp NULL.
+     * EMITF records, alongside each byte, the M_SPLIT and M_GLOB bits (see
+     * above): M_SPLIT on bytes from an unquoted expansion, so they split on
+     * IFS; M_GLOB on unquoted bytes, so a *, ? or [ there is a glob
+     * metacharacter. Quoted and escaped bytes carry neither. A caller that
+     * needs neither passes maskp NULL.
      */
 #define NEED(n) do { if (plen <= (unsigned)(n)) { baselen *= 2; goto restart; } } while(0)
 #define EMITF(c, f) do { NEED(1); if (mask) mask[p - base] = (f); *p++ = (c); plen--; } while(0)
@@ -3245,7 +3423,7 @@ restart:
                 s++;
             } else if (*s == '@' || *s == '*') {
                 /* $@ / $* -- all positional parameters, space separated */
-                int k, f = (quoting == 0) ? 1 : 0;
+                int k, f = (quoting == 0) ? (M_SPLIT | M_GLOB) : 0;
 
                 for (k = 0; k < pos_nparams; k++) {
                     const char *pp = pos_params[k];
@@ -3277,7 +3455,7 @@ restart:
                     snprintf(num_buf, sizeof(num_buf), "%d", pos_nparams);
                     value = num_buf;
                 } else if (name_buf[0] == '@' || name_buf[0] == '*') {
-                    int k, f = (quoting == 0) ? 1 : 0;
+                    int k, f = (quoting == 0) ? (M_SPLIT | M_GLOB) : 0;
 
                     for (k = 0; k < pos_nparams; k++) {
                         const char *pp = pos_params[k];
@@ -3312,14 +3490,14 @@ restart:
 
             if (value) {
                 int vlen = strlen(value), vi;
-                int f = (quoting == 0) ? 1 : 0;
+                int f = (quoting == 0) ? (M_SPLIT | M_GLOB) : 0;
 
                 for (vi = 0; vi < vlen; vi++)
                     EMITF(value[vi], f);
             }
         } else {
-            /* ordinary character */
-            EMIT(*s);
+            /* ordinary character: unquoted, a glob metachar here is active */
+            EMITF(*s, quoting == 0 ? M_GLOB : 0);
             s++;
         }
     }
@@ -3392,20 +3570,28 @@ expand_fields(const char *s, char **argv, int *argc, int max)
     while (exp[i]) {
         int start;
 
-        while (exp[i] && mask[i] && is_ifs(exp[i], ifs))
+        while (exp[i] && (mask[i] & M_SPLIT) && is_ifs(exp[i], ifs))
             i++;			/* skip a run of splittable IFS */
         if (!exp[i])
             break;
         start = i;
-        while (exp[i] && !(mask[i] && is_ifs(exp[i], ifs)))
+        while (exp[i] && !((mask[i] & M_SPLIT) && is_ifs(exp[i], ifs)))
             i++;
         if (*argc < max) {
             int len = i - start;
-            char *w = arena_alloc(len + 1);
+            int globbed = 0;
 
-            memcpy(w, exp + start, len);
-            w[len] = '\0';
-            argv[(*argc)++] = w;
+#ifdef PORT_HAVE_GLOB
+            globbed = glob_expand(exp + start, mask + start, len,
+                                  argv, argc, max);
+#endif
+            if (!globbed) {
+                char *w = arena_alloc(len + 1);
+
+                memcpy(w, exp + start, len);
+                w[len] = '\0';
+                argv[(*argc)++] = w;
+            }
             produced = 1;
         }
     }
@@ -3426,10 +3612,17 @@ expand_fields(const char *s, char **argv, int *argc, int max)
     } else if (argv[first] == &arena[mark]) {
         arena_off = mark + 1;		/* the empty field is exp[0]; keep its NUL */
     } else {
+        /* Shift the fields down over the dead scratch. Globbing can sort its
+         * matches, so the fields are not in allocation order; find the lowest
+         * address among them as the block base rather than assuming argv[first].
+         */
         char *wfirst = argv[first];
-        int wbytes = arena_off - (int)(wfirst - arena);
-        int k;
+        int wbytes, k;
 
+        for (k = first + 1; k < *argc; k++)
+            if (argv[k] < wfirst)
+                wfirst = argv[k];
+        wbytes = arena_off - (int)(wfirst - arena);
         memmove(&arena[mark], wfirst, (unsigned)wbytes);
         for (k = first; k < *argc; k++)
             argv[k] = &arena[mark] + (argv[k] - wfirst);

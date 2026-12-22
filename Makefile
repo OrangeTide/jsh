@@ -16,7 +16,8 @@ CFLAGS  ?= -O2 -Wall -Wextra
 
 # --- host POSIX: fork model, raw tty. Built and tested here. ---
 CC_posix     ?= $(CC)
-FLAGS_posix  ?= -D_POSIX_C_SOURCE=200809L -DPORT_HAVE_FORK -DPORT_HAS_RAW_TTY
+FLAGS_posix  ?= -D_POSIX_C_SOURCE=200809L -DPORT_HAVE_FORK -DPORT_HAS_RAW_TTY \
+                -DPORT_HAVE_GLOB
 OUT_posix    ?= jsh
 TEST_posix   ?= test.sh
 
@@ -76,7 +77,8 @@ CC_wasi      ?= $(WASI_SDK)/bin/clang
 # pid); _POSIX_C_SOURCE exposes open_memstream under c99.
 FLAGS_wasi   ?= -D_POSIX_C_SOURCE=200809L -D_WASI_EMULATED_GETPID \
                 -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false \
-                -DPORT_INHERIT_FDS -DPORT_SERIAL -DPORT_CAPTURE_STREAM
+                -DPORT_INHERIT_FDS -DPORT_SERIAL -DPORT_CAPTURE_STREAM \
+                -DPORT_HAVE_GLOB
 OUT_wasi     ?= jsh.wasm
 TEST_wasi    ?= test-wasi.sh
 LIBS_wasi    ?= -lsetjmp -lwasi-emulated-getpid

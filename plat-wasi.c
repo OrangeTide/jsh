@@ -108,6 +108,38 @@ port_open_write(const char *path, int append)
     return fd;
 }
 
+#ifdef PORT_HAVE_GLOB
+#include <dirent.h>
+
+struct port_dir { DIR *d; };
+
+port_dir *
+port_opendir(const char *path)
+{
+    static struct port_dir h;	/* jsh lists one directory at a time */
+    DIR *d = opendir(path && path[0] ? path : ".");
+
+    if (d == NULL)
+        return NULL;
+    h.d = d;
+    return &h;
+}
+
+const char *
+port_readdir(port_dir *h)
+{
+    struct dirent *e = readdir(h->d);
+
+    return e ? e->d_name : NULL;
+}
+
+void
+port_closedir(port_dir *h)
+{
+    closedir(h->d);
+}
+#endif
+
 /* WASI has no fd-copy primitive. PORT_CAPTURE_STREAM keeps jsh.c from calling
  * these on this port; they are here only to complete the seam, and fail. */
 int  port_dup(int fd)                  { (void)fd; errno = ENOSYS; return -1; }

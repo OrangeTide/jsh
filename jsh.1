@@ -28,8 +28,9 @@ POSIX shell. Beyond the Version 7 Bourne
 it adds shell functions with \fBlocal\fR variables, arithmetic expansion
 \fB$(( ))\fR, and the \fB$( )\fR command substitution syntax (not V7
 backticks); it keeps the V7 control structures, \fB&&\fR / \fB||\fR lists,
-\fBuntil\fR, pipelines, and here-documents, and omits command-line globbing,
-\fB[[ ]]\fR, arrays, and job control. The parser is a hand-written recursive
+\fBuntil\fR, pipelines, and here-documents, and omits
+\fB[[ ]]\fR, arrays, and job control. It does command-line globbing where the
+platform can read a directory. The parser is a hand-written recursive
 descent in \fBjsh.c\fR, with a thin platform file supplying the OS specifics.
 .PP
 With no operands the shell reads commands from standard input. At an
@@ -148,17 +149,25 @@ Arithmetic substitution
 over integers.
 .IP 4. 4
 Field splitting of unquoted expansions on whitespace.
+.IP 5. 4
+Pathname globbing of each field.
 .PP
-Filename (pathname) globbing is
-.B not
-performed on the command line. The
+Globbing expands the
 .BR * ,
 .BR ? ,
 and
 .B [...]
-metacharacters are matched only in
+metacharacters in a word's last path component against the filesystem, on a
+platform that can read a directory; any leading directory component is used
+literally. A quoted or backslash-escaped metacharacter stays literal, and a
+pattern that matches nothing is left unchanged. A leading dot in a name is
+matched only by an explicit dot in the pattern, and
+.B .
+and
+.B ..
+are never produced by a wildcard. The same metacharacters also match in
 .B case
-patterns.
+patterns, which do not touch the filesystem.
 .SH GRAMMAR
 .B jsh
 reads a list of commands separated by
@@ -503,11 +512,13 @@ echo $((2 + 3 * 4))
 .fi
 .SH LIMITATIONS
 .B jsh
-does not implement command-line filename globbing or backquote
+does not implement backquote
 .RB \(lq "`cmd`" \(rq
 substitution. Use
 .B $(cmd)
-in place of backquotes.
+in place of backquotes. Globbing matches only a word's last path component, not
+an earlier directory component, and a quoted string must still open and close on
+one line.
 .PP
 There is no pipeline negation:
 .B !
