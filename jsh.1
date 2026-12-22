@@ -32,11 +32,15 @@ backticks); it keeps the V7 control structures, \fB&&\fR / \fB||\fR lists,
 descent in \fBjsh.c\fR, with a thin platform file supplying the OS specifics.
 .PP
 With no operands the shell reads commands from standard input. At an
-interactive terminal it prints the prompt
-.RB \(lq "$ " \(rq
+interactive terminal it prints the value of
+.B PS1
+(default
+.RB \(lq "$ " \(rq )
 before each line and echoes what is typed; while a compound command is still
-open it prints the continuation prompt
-.RB \(lq "> " \(rq.
+open it prints the value of
+.B PS2
+(default
+.RB \(lq "> " \(rq ).
 When standard input is a pipe or a file it prints no prompt and does not echo,
 and simply runs the script:
 .PP
@@ -431,6 +435,17 @@ on DOS and Windows and
 elsewhere. The
 .B path
 builtin edits it by whole entries.
+.TP
+.B PS1
+The prompt printed before each command line at an interactive terminal,
+default
+.RB \(lq "$ " \(rq.
+.TP
+.B PS2
+The prompt printed before a continued line while a compound command is still
+open, default
+.RB \(lq "> " \(rq.
+Both are used literally, with no expansion.
 .SH EXAMPLES
 .nf
 x=hello

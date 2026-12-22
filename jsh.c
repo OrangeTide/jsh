@@ -397,6 +397,7 @@ static void drain_background(void);
 static void announce_bg(port_handle pid);
 #endif
 static void full_write(int fd, const void *buf, size_t n);
+static void show_prompt(const char *var, const char *dflt);
 static int xgetline(unsigned start);
 static void input_presync(void);
 static void input_postsync(void);
@@ -440,8 +441,8 @@ static struct var_frame var_frame_global, *var_frame_head = &var_frame_global;
 #ifdef PORT_HAS_RAW_TTY
 static char crlf[3] = "\r\n";	/* the raw reader ends a line with CR LF */
 #endif
-static const char * const prompt = "$ "; /* TODO: make this run-time configurable */
-static const char * const cont_prompt = "> "; /* shown while a compound spans lines */
+static const char * const prompt = "$ ";      /* default PS1, the main prompt */
+static const char * const cont_prompt = "> "; /* default PS2, while a line continues */
 static const char * const builtin_list[] = {
     [B_EXIT] = "exit", [B_CD] = "cd", [B_PWD] = "pwd",
     [B_BREAK] = "break", [B_CONTINUE] = "continue",
@@ -657,7 +658,7 @@ main(int argc, char *argv[])
          * console on a platform whose host does the line editing.
          */
         if (terminal_mode)
-            full_write(STDOUT_FILENO, prompt, strlen(prompt));
+            show_prompt("PS1", prompt);
         if (xgetline(0) < 0) {
             break;
         }
@@ -1057,7 +1058,7 @@ read_continuation(void)
     if (base + 1 >= MAXLINE)
         return -1;		/* no room to append another line */
     if (terminal_mode)
-        full_write(STDOUT_FILENO, cont_prompt, strlen(cont_prompt));
+        show_prompt("PS2", cont_prompt);
     linebuf[base] = '\n';	/* the lexer reads this as a statement separator */
     if (xgetline(base + 1) < 0) {
         linebuf[base] = '\0';	/* nothing followed: undo the separator */
@@ -2277,6 +2278,22 @@ get_var(const char *var)
     }
 
     return NULL;
+}
+
+/*
+ * show_prompt - write an interactive prompt: the value of shell variable var
+ * (PS1 for the main prompt, PS2 for a continued line) if it is set, otherwise
+ * the built-in default. The value is used literally, with no expansion, so a
+ * prompt holds a fixed string rather than, say, the current directory.
+ */
+static void
+show_prompt(const char *var, const char *dflt)
+{
+    const char *p = get_var(var);
+
+    if (p == NULL)
+        p = dflt;
+    full_write(STDOUT_FILENO, p, strlen(p));
 }
 
 /*

@@ -2,6 +2,9 @@ NEWS -- user-visible changes in jsh
 
 Unreleased
 
+- The interactive prompts are now the shell variables PS1 (the main prompt,
+  default "$ ") and PS2 (shown while a compound command spans lines, default
+  "> "). Each is used literally, with no expansion.
 - Added the eval and . (dot) builtins. eval joins its arguments and runs them
   as shell input in the current shell. The dot command reads a file and runs it
   in the current shell, so a sourced file's variables and functions persist.
