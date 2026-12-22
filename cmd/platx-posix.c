@@ -53,3 +53,11 @@ portx_stat(const char *path, struct portx_stat *st)
         st->type = PORTX_T_OTHER;
     return 0;
 }
+
+void
+portx_sleep(unsigned seconds)
+{
+    /* sleep returns the seconds left if a signal cut it short; finish them. */
+    while (seconds > 0)
+        seconds = sleep(seconds);
+}

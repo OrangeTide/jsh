@@ -65,4 +65,8 @@ struct portx_stat {
  * flat filesystem does not keep, a fixed mode where there are no permissions. */
 int portx_stat(const char *path, struct portx_stat *st);
 
+/* Pause for the given number of whole seconds, returning when they have
+ * elapsed. A platform with no clock may return at once. */
+void portx_sleep(unsigned seconds);
+
 #endif /* JSH_PORTX_H */
