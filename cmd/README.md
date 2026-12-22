@@ -42,7 +42,7 @@ either.
 - `platx-posix.c` -- the POSIX implementation of `portx.h`. One `platx-<plat>.c`
   per platform, built alongside the shell's `plat-<plat>.c`.
 - One `.c` per utility: `echo`, `cat`, `pwd`, `env`, `true`, `false`, `ls`,
-  `rm`, `mkdir`, `mv`, `cp`, `rmdir`, `wc`, `head`, `tail`, `cut`.
+  `rm`, `mkdir`, `mv`, `cp`, `rmdir`, `wc`, `head`, `tail`, `cut`, `stat`.
 
 ## Building
 
@@ -72,17 +72,19 @@ use the byte, file and environment primitives; `ls` adds the directory reader;
 the file and byte primitives (they read through `libcmd`'s buffered reader).
 
 From `portx.h` (the extension seam): `mkdir` uses `portx_mkdir`, `mv` uses
-`portx_rename`, `rmdir` uses `portx_rmdir`. The shell's `port_remove` unlinks a
-file and will not remove a directory, so directory removal is the utilities'
-own.
+`portx_rename`, `rmdir` uses `portx_rmdir`, and `stat` and `ls -l` use
+`portx_stat` (a richer file-stat than the shell's `port_filestat`, which returns
+only a predicate bitmask for the test builtin). The shell's `port_remove`
+unlinks a file and will not remove a directory, so directory removal is the
+utilities' own. `libcmd` renders a mode string ("drwxr-xr-x") and a UTC
+"YYYY-MM-DD HH:MM" time from a `portx_stat`, so both utilities format the same
+way with no locale or timezone.
 
 ## Adding more
 
 Need a small addition to the extension seam, designed when we get there:
-`sleep` (`portx_sleep`), and a long `ls -l` or a `stat` (a richer file-stat
-that reports size, mode and mtime, where `port_filestat` reports only a
-predicate bitmask today). These grow `portx.h` and each `platx-*.c`, and leave
-the shell and its plat files untouched.
+`sleep` (`portx_sleep`). It grows `portx.h` and each `platx-*.c`, and leaves the
+shell and its plat files untouched.
 
 ## Limits
 

@@ -93,3 +93,49 @@ cmd_getline(struct cmd_in *in, char *buf, int cap)
     buf[i] = '\0';
     return i;
 }
+
+void
+cmd_fmt_mode(int type, unsigned perm, char *out)
+{
+    /* Indexed by PORTX_T_*: other, reg, dir, lnk, chr, blk, fifo, sock. */
+    static const char typechar[] = { '?', '-', 'd', 'l', 'c', 'b', 'p', 's' };
+    static const char bit[] = "rwx";
+    int i;
+
+    out[0] = (type >= 0 && type < (int)sizeof typechar) ? typechar[type] : '?';
+    for (i = 0; i < 9; i++)
+        out[1 + i] = (perm & (1u << (8 - i))) ? bit[i % 3] : '-';
+    out[10] = '\0';
+}
+
+int
+cmd_fmt_time(long epoch, char *buf, int cap)
+{
+    long days = epoch / 86400, secs = epoch % 86400;
+    long z, era, y;
+    unsigned doe, yoe, doy, mp, d, m;
+    int hh, mm;
+
+    if (secs < 0) {
+        secs += 86400;
+        days -= 1;
+    }
+    hh = (int)(secs / 3600);
+    mm = (int)((secs % 3600) / 60);
+
+    /* Civil date from days since the epoch (Howard Hinnant's algorithm), in
+     * UTC, so no timezone or locale is needed on any platform. */
+    z = days + 719468;
+    era = (z >= 0 ? z : z - 146096) / 146097;
+    doe = (unsigned)(z - era * 146097);
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    y = (long)yoe + era * 400;
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    mp = (5 * doy + 2) / 153;
+    d = doy - (153 * mp + 2) / 5 + 1;
+    m = mp < 10 ? mp + 3 : mp - 9;
+    y += (m <= 2);
+
+    return snprintf(buf, cap, "%04ld-%02u-%02u %02u:%02u",
+                    y, m, d, (unsigned)hh, (unsigned)mm);
+}

@@ -35,4 +35,34 @@ int portx_rename(const char *oldpath, const char *newpath);
  * utilities' own. */
 int portx_rmdir(const char *path);
 
+/*
+ * A file's details, filled by portx_stat. This is richer than the shell's
+ * port_filestat, which returns only a predicate bitmask for the test builtin.
+ * It is in the extension seam because only the utilities (stat, ls -l) need it.
+ */
+enum {
+    PORTX_T_OTHER = 0,
+    PORTX_T_REG,        /* regular file */
+    PORTX_T_DIR,        /* directory */
+    PORTX_T_LNK,        /* symbolic link */
+    PORTX_T_CHR,        /* character-special device */
+    PORTX_T_BLK,        /* block-special device */
+    PORTX_T_FIFO,       /* named pipe (FIFO) */
+    PORTX_T_SOCK,       /* socket */
+};
+
+struct portx_stat {
+    long size;          /* size in bytes */
+    long mtime;         /* last modification, seconds since the epoch (UTC) */
+    long nlink;         /* hard-link count, or 0 where the platform has none */
+    unsigned mode;      /* permission bits, the low nine (rwxrwxrwx) */
+    int type;           /* one of the PORTX_T_* values */
+};
+
+/* Fill st for path, not following a final symbolic link (so a link reports as
+ * a link). Returns 0 on success, <0 if path cannot be examined. A platform
+ * without a given field leaves it a sensible default: 0 for a link count a
+ * flat filesystem does not keep, a fixed mode where there are no permissions. */
+int portx_stat(const char *path, struct portx_stat *st);
+
 #endif /* JSH_PORTX_H */

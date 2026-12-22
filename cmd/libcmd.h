@@ -42,4 +42,13 @@ int cmd_getc(struct cmd_in *in);
  * error. A line longer than cap-1 is truncated and the overflow discarded. */
 int cmd_getline(struct cmd_in *in, char *buf, int cap);
 
+/* Format a ten-character mode string into out (which must hold 11 bytes), like
+ * "drwxr-xr-x": a type character (from a PORTX_T_* value) and nine permission
+ * bits. */
+void cmd_fmt_mode(int type, unsigned perm, char *out);
+
+/* Format epoch seconds (UTC) as "YYYY-MM-DD HH:MM" into buf. Returns the
+ * length written. */
+int cmd_fmt_time(long epoch, char *buf, int cap);
+
 #endif /* LIBCMD_H */
