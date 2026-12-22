@@ -602,7 +602,10 @@ input.addEventListener("keydown", (e) => {
     // Ctrl-C abandons the current line; Ctrl-D on an empty line ends the
     // session. Leave Ctrl-C with a selection alone, so copying still works.
     if (e.ctrlKey && (e.key === "c" || e.key === "C")) {
-        if (window.getSelection().isCollapsed) {
+        // Let Ctrl-C copy a selection, in the transcript or in the input box;
+        // only a bare Ctrl-C with nothing selected abandons the line.
+        const inInput = input.selectionStart !== input.selectionEnd;
+        if (window.getSelection().isCollapsed && !inInput) {
             e.preventDefault();
             cancelLine();
         }
