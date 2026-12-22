@@ -2,6 +2,17 @@ NEWS -- user-visible changes in jsh
 
 Unreleased
 
+- A compound command (for, while, if, case, a group, or a function body) may
+  now span several input lines, not just one line with ';' separators. While a
+  compound is still open the reader pulls continuation lines, and an interactive
+  terminal shows a '> ' continuation prompt. The whole compound must still fit
+  in one input line buffer.
+- Added two invocation forms. "jsh -c command [name [arg ...]]" runs the command
+  string then exits, with name as $0 and the rest as the positional parameters.
+  "jsh file [arg ...]" runs file as a script, with file as $0. A command inside
+  either still inherits the shell's own standard input, not the script text.
+  "jsh -s [arg ...]" (or a lone "-") reads standard input with the arguments as
+  positional parameters.
 - Added builtins: pwd prints the working directory, unset removes a variable,
   which reports where a name runs, type reports how a name resolves, hash
   caches and shows command lookups, command runs a command with the shell's own

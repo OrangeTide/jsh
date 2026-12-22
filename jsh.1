@@ -6,6 +6,18 @@ jsh \- Jon's shell, a small Bourne-style command interpreter
 .RI [ arg
 .IR ... ]
 .br
+.B jsh
+.B \-c
+.I command
+.RI [ name
+.RI [ arg
+.IR ... ]]
+.br
+.B jsh
+.I file
+.RI [ arg
+.IR ... ]
+.br
 .B jsh \-\-version
 .SH DESCRIPTION
 .B jsh
@@ -19,13 +31,14 @@ backticks); it keeps the V7 control structures, \fB&&\fR / \fB||\fR lists,
 \fB[[ ]]\fR, arrays, and job control. The parser is a hand-written recursive
 descent in \fBjsh.c\fR, with a thin platform file supplying the OS specifics.
 .PP
-At an interactive terminal the shell prints the prompt
+With no operands the shell reads commands from standard input. At an
+interactive terminal it prints the prompt
 .RB \(lq "$ " \(rq
-before each line and echoes what is typed. When standard input is a pipe or a
-file it prints no prompt and does not echo, and simply runs the script. There
-is no script-file operand and no
-.B \-c
-option yet, so a script is run by redirecting it on standard input:
+before each line and echoes what is typed; while a compound command is still
+open it prints the continuation prompt
+.RB \(lq "> " \(rq.
+When standard input is a pipe or a file it prints no prompt and does not echo,
+and simply runs the script:
 .PP
 .RS 4
 .nf
@@ -33,15 +46,50 @@ jsh < script.sh
 .fi
 .RE
 .PP
-Any
+A
+.I file
+operand runs that file as a script. With
+.B \-c
+the shell runs the
+.I command
+string. In both forms the shell still reads nothing from the script for its own
+input, so a command in the script inherits the shell's standard input.
+.PP
+The
 .I arg
-operands become the positional parameters.
+operands become the positional parameters. For a
+.I file
+operand,
 .B $0
-holds the shell's own name and
+is the file name and
 .BR $1 ,
 .BR $2 ,
-and so on hold the remaining operands.
+and so on are the following operands. With
+.BR \-c ,
+the first operand after
+.I command
+sets
+.B $0
+and the rest set
+.BR $1
+onward. Otherwise
+.B $0
+holds the shell's own name and the operands set
+.BR $1
+onward.
 .SH OPTIONS
+.TP
+.BI \-c " command"
+Run
+.I command
+as the script, then exit, rather than reading standard input.
+.TP
+.B \-s
+Read the script from standard input and treat the
+.I arg
+operands as positional parameters. A lone
+.B \-
+means the same.
 .TP
 .B \-\-version
 Print the version and exit. This must be the first argument.
@@ -383,9 +431,7 @@ echo $((2 + 3 * 4))
 .fi
 .SH LIMITATIONS
 .B jsh
-does not yet implement a script-file operand or the
-.B \-c
-option, command-line filename globbing, backquote
+does not implement command-line filename globbing, backquote
 .RB \(lq "`cmd`" \(rq
 substitution, or the built-ins
 .BR eval ,

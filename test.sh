@@ -48,6 +48,43 @@ check_file() {
 	fi
 }
 
+# check_args NAME EXPECTED ARG... -- run jsh with the given arguments and empty
+# standard input, comparing combined output. Exercises -c and the script-file
+# operand, which the stdin-fed check() cannot reach.
+check_args() {
+	name=$1
+	expect=$2
+	shift 2
+	got=$("$jsh" "$@" </dev/null 2>&1)
+	if [ "$got" = "$expect" ]; then
+		pass=$((pass + 1))
+	else
+		fail=$((fail + 1))
+		printf 'FAIL: %s\n' "$name"
+		printf '  expected: %s\n' "$expect"
+		printf '  got:      %s\n' "$got"
+	fi
+}
+
+# check_scriptfile NAME SCRIPT EXPECTED ARG... -- write SCRIPT to a file, run it
+# as a named operand with ARG as $1.., and compare output. A named script is
+# read from its own descriptor while children still inherit the shell's stdin.
+check_scriptfile() {
+	name=$1
+	printf '%s' "$2" > "$scfile"
+	expect=$3
+	shift 3
+	got=$("$jsh" "$scfile" "$@" </dev/null 2>&1)
+	if [ "$got" = "$expect" ]; then
+		pass=$((pass + 1))
+	else
+		fail=$((fail + 1))
+		printf 'FAIL: %s\n' "$name"
+		printf '  expected: %s\n' "$expect"
+		printf '  got:      %s\n' "$got"
+	fi
+}
+
 # Words and quoting
 check 'echo'            'echo hello world'                  'hello world'
 check 'echo -n'         'echo -n ab; echo cd'               'abcd'
@@ -306,6 +343,25 @@ do
 done
 ' 'one
 other'
+
+# Invocation: -c runs a string, a named operand runs a script file.
+check_args 'c: simple'        'hi'            -c 'echo hi'
+check_args 'c: statements'    '10'            -c 'x=5; echo $((x*2))'
+check_args 'c: multiline'     'a
+b'                                            -c 'for i in a b
+do
+  echo $i
+done'
+check_args 'c: positionals'   '0=N 1=a 2=b #=2' -c 'echo "0=$0 1=$1 2=$2 #=$#"' N a b
+check_args 'c: missing arg'   'jsh: -c requires an argument' -c
+check_args 'c: unknown opt'   'jsh: unknown option -z'       -z
+check_scriptfile 'file operand'      'echo "name=$0 a=$1 n=$#"' \
+                 "name=$scfile a=one n=2" one two
+check_scriptfile 'file operand loop' 'for i in p q
+do
+  echo $i
+done' 'p
+q'
 
 # --version prints "jsh <version>" from the @version line and exits
 want="jsh $(sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' jsh.c)"

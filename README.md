@@ -44,22 +44,25 @@ build reads it from there: `make version` prints it, and `make dist` builds a
 
 ## Use
 
-jsh reads commands from standard input, one line at a time. At an interactive
-terminal it prints a `$ ` prompt before each line and echoes what you type;
-when standard input is a pipe or a file it stays quiet and just runs the
-script. Run it interactively, or feed it a script:
+With no operands jsh reads commands from standard input. At an interactive
+terminal it prints a `$ ` prompt before each line (and `> ` while a compound
+command is still open) and echoes what you type; when standard input is a pipe
+or a file it stays quiet and just runs the script. Run it one of these ways:
 
 ```
-jsh < script.sh
+jsh script.sh arg1 arg2      # run a script file
+jsh -c 'echo "$1"' sh hello  # run a command string
+jsh < script.sh              # read the script from standard input
 echo 'for i in a b c; do echo $i; done' | jsh
 ```
 
-Any arguments after the program name become the positional parameters, so
-`$0` is the shell's own name and `$1`, `$2`, and so on hold the rest. The
-shell exits with the status of the last command it ran.
-
-jsh does not yet accept a script-file operand or the `-c` option. To run a
-script, redirect it on standard input as shown above.
+A `file` operand runs that file as a script; `$0` is the file name and the
+following arguments become `$1`, `$2`, and so on. With `-c`, the shell runs the
+command string, the first operand after it sets `$0`, and the rest set `$1`
+onward. With no operand, or with `-s`, the shell reads standard input and any
+arguments become the positional parameters. In every form a command inside the
+script inherits the shell's own standard input, not the script text. The shell
+exits with the status of the last command it ran.
 
 ## What it supports
 
@@ -104,7 +107,6 @@ build leaves it unset, so `kill` there runs the system `/bin/kill`.
 
 ## Not yet implemented
 
-- A script-file operand and the `-c` option.
 - Filename (pathname) globbing on the command line. The `*`, `?`, and `[...]`
   metacharacters are matched only in `case` patterns, not expanded against
   the filesystem.

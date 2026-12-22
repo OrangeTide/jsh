@@ -489,6 +489,9 @@ static int nalias;
 
 static char linebuf[MAXLINE];
 static unsigned linebuf_len;
+static int  input_fd = STDIN_FILENO; /* fd the reader pulls script text from */
+static const char *input_str; /* non-NULL: read the script from this string (-c) */
+static unsigned input_str_pos;/* next byte of input_str the reader will take */
 static int open_blocks;	/* compound blocks whose closer is not yet parsed; while
                          * positive the reader pulls continuation lines */
 static int last_line; /* xgetline() has seen an EOF, or user has typed "exit" */
@@ -580,20 +583,63 @@ main(int argc, char *argv[])
 {
     jout = stdout;	/* builtin output stream; retargeted only during capture */
 
+    const char *scriptfile = NULL;
+    int ai = 1;			/* first argv index not yet given a role */
+
+    if (argc > 0)
+        pos_zero = argv[0];	/* $0 default: the shell's own name */
+
+    /*
+     * Invocation forms:
+     *   jsh                 read standard input (a REPL on a terminal)
+     *   jsh -c CMD [N [A..]] run the string CMD; N becomes $0, A.. the $1..
+     *   jsh -s [args...]     read standard input; args become $1..
+     *   jsh FILE [args...]   run the script FILE; args become $1..
+     *   jsh --version        print the version and exit
+     * The first operand that is not an option is a script file. Arguments after
+     * the script or after -c/-s become the positional parameters.
+     */
     if (argc > 1 && strcmp(argv[1], "--version") == 0) {
         puts("jsh " JSH_VERSION);
         return 0;
     }
-
-    /* the shell's own arguments become the initial positional parameters */
-    if (argc > 0) {
-        pos_zero = argv[0];
-        pos_params = argv + 1;
-        pos_nparams = argc - 1;
+    if (argc > 1 && strcmp(argv[1], "-c") == 0) {
+        if (argc < 3) {
+            fprintf(stderr, "jsh: -c requires an argument\n");
+            return 2;
+        }
+        input_str = argv[2];		/* run this string, then exit */
+        ai = 3;
+        if (ai < argc)			/* the operand after CMD, if any, is $0 */
+            pos_zero = argv[ai++];
+    } else if (argc > 1 && (strcmp(argv[1], "-s") == 0 ||
+                            strcmp(argv[1], "-") == 0)) {
+        ai = 2;				/* read standard input; args are $1.. */
+    } else if (argc > 1 && argv[1][0] == '-') {
+        fprintf(stderr, "jsh: unknown option %s\n", argv[1]);
+        return 2;
+    } else if (argc > 1) {
+        scriptfile = argv[1];		/* a script file to run */
+        pos_zero = argv[1];		/* $0 is the script name */
+        ai = 2;
     }
+    pos_params = argv + ai;
+    pos_nparams = argc - ai;
 
     port_init();
-    terminal_mode = port_isatty();
+    if (scriptfile) {
+        input_fd = port_open_read(scriptfile);
+        if (input_fd < 0) {
+            perror(scriptfile);
+            return 127;
+        }
+    }
+    /*
+     * Interactive only when the script comes from standard input and that is a
+     * terminal. A -c string or a named file is never interactive, so neither
+     * prompts nor enters raw mode.
+     */
+    terminal_mode = (input_str == NULL && scriptfile == NULL) && port_isatty();
     atexit(port_term_restore);
     import_environ();	/* make $HOME, $PATH and the rest visible to expansion */
     set_pwd(NULL);	/* seed $PWD from the directory the shell starts in */
@@ -725,7 +771,7 @@ static char rbuf[READ_BLOCK]; /* read-ahead buffer, used only when buffering */
 static int  rbuf_len;         /* bytes currently held in rbuf */
 static int  rbuf_pos;         /* next unconsumed byte in rbuf */
 static long rbuf_end;         /* file offset one past rbuf[rbuf_len - 1] */
-static int  input_buffered;   /* standard input is a seekable regular file */
+static int  input_buffered;   /* the script source is a seekable regular file */
 
 /* Decide once whether standard input can seek, and turn on buffering if so. */
 static void
@@ -737,7 +783,7 @@ input_probe(void)
     if (probed)
         return;
     probed = 1;
-    pos = port_lseek(STDIN_FILENO, 0, PORT_SEEK_CUR);
+    pos = port_lseek(input_fd, 0, PORT_SEEK_CUR);
     if (pos >= 0) {
         input_buffered = 1;
         rbuf_end = pos;  /* the buffer is empty, so this is the live offset */
@@ -748,7 +794,7 @@ input_probe(void)
 static int
 rbuf_fill(void)
 {
-    int n = (int)port_read(STDIN_FILENO, rbuf, READ_BLOCK);
+    int n = (int)port_read(input_fd, rbuf, READ_BLOCK);
 
     if (n < 0)
         die_p("read");
@@ -806,6 +852,11 @@ xgetline_buffered(unsigned start)
 static void
 input_presync(void)
 {
+    /* The handoff only matters when a child inherits the same descriptor the
+     * reader reads from, i.e. when the script is standard input. A named script
+     * file or a -c string is read separately and never handed to a child. */
+    if (input_fd != STDIN_FILENO)
+        return;
     if (input_buffered && rbuf_pos < rbuf_len)
         port_lseek(STDIN_FILENO, rbuf_end - (rbuf_len - rbuf_pos),
                    PORT_SEEK_SET);
@@ -823,7 +874,7 @@ input_postsync(void)
 {
     long cur, logical;
 
-    if (!input_buffered)
+    if (!input_buffered || input_fd != STDIN_FILENO)
         return;
     cur = port_lseek(STDIN_FILENO, 0, PORT_SEEK_CUR);
     if (cur < 0)
@@ -839,6 +890,44 @@ input_postsync(void)
         rbuf_pos = rbuf_len = 0;
         rbuf_end = cur;
     }
+}
+
+/*
+ * String reader for -c: hand the next line of input_str to the parser, the same
+ * way the fd readers hand over a line. Reading begins at linebuf[start] so a
+ * continuation line appends. Returns the line length, or -1 at the end of the
+ * string with nothing pending. A line longer than MAXLINE aborts with
+ * "overflow!", as the other readers do.
+ */
+static int
+xgetline_str(unsigned start)
+{
+    unsigned len = start;
+    char c;
+
+    for (;;) {
+        c = input_str[input_str_pos];
+        if (c == '\0') {		/* end of the -c string */
+            last_line = 1;
+            if (len == start) {
+                linebuf[len] = '\0';
+                linebuf_len = len;
+                return -1;
+            }
+            break;			/* a final line without a newline */
+        }
+        input_str_pos++;
+        if (c == '\n')
+            break;
+        if (c == '\r')
+            continue;
+        if (len >= MAXLINE - 1)
+            die("overflow!");
+        linebuf[len++] = c;
+    }
+    linebuf[len] = '\0';
+    linebuf_len = len;
+    return (int)len;
 }
 
 #ifdef PORT_HAS_RAW_TTY
@@ -857,13 +946,15 @@ xgetline(unsigned start)
     char c;
     char *p = linebuf + start;
 
+    if (input_str)
+        return xgetline_str(start);
     input_probe();
     if (input_buffered)
         return xgetline_buffered(start);
 
     port_term_raw();
     for (len = start; len < MAXLINE; ) {
-        e = (int)port_read(STDIN_FILENO, &c, 1);
+        e = (int)port_read(input_fd, &c, 1);
         if (e < 0) die_p("read");
         if (e == 0 || c == '\n' || c == '\r') { /* end on EOF, CR, or LF */
             if (e == 0) last_line = 1;
@@ -908,12 +999,14 @@ xgetline(unsigned start)
     int e;
     char c;
 
+    if (input_str)
+        return xgetline_str(start);
     input_probe();
     if (input_buffered)
         return xgetline_buffered(start);
 
     for (;;) {
-        e = (int)port_read(STDIN_FILENO, &c, 1);
+        e = (int)port_read(input_fd, &c, 1);
         if (e < 0)
             die_p("read");
         if (e == 0) {			/* EOF */
