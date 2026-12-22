@@ -129,6 +129,44 @@ port_remove(const char *path)
     return remove(path);
 }
 
+/*
+ * Directory listing, for command-line globbing. The shell does not enable it on
+ * Win32 (PORT_HAVE_GLOB is unset in the shell build, so this is compiled out),
+ * but the cmd/ utilities build the plat file with the flag so ls can read a
+ * directory. The CRT's <dirent.h> supplies the usual opendir family.
+ */
+#ifdef PORT_HAVE_GLOB
+#include <dirent.h>
+
+struct port_dir { DIR *d; };
+
+port_dir *
+port_opendir(const char *path)
+{
+    static struct port_dir h;	/* one listing at a time is all jsh needs */
+    DIR *d = opendir(path && path[0] ? path : ".");
+
+    if (d == NULL)
+        return NULL;
+    h.d = d;
+    return &h;
+}
+
+const char *
+port_readdir(port_dir *h)
+{
+    struct dirent *e = readdir(h->d);
+
+    return e ? e->d_name : NULL;
+}
+
+void
+port_closedir(port_dir *h)
+{
+    closedir(h->d);
+}
+#endif
+
 /*************************************************************************
  * Wait-status decoding
  *

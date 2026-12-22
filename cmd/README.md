@@ -39,8 +39,9 @@ either.
   lines through the seam without assuming stdio. All built on the seam.
 - `portx.h` -- the extension seam the shell does not have: the `portx_*`
   functions the utilities need beyond `port.h`.
-- `platx-posix.c` -- the POSIX implementation of `portx.h`. One `platx-<plat>.c`
-  per platform, built alongside the shell's `plat-<plat>.c`.
+- `platx-posix.c`, `platx-win32.c`, `platx-dos.c` -- the per-platform
+  implementations of `portx.h`, each built alongside the shell's
+  `plat-<plat>.c`.
 - One `.c` per utility: `echo`, `cat`, `pwd`, `env`, `true`, `false`, `ls`,
   `rm`, `mkdir`, `mv`, `cp`, `rmdir`, `wc`, `head`, `tail`, `cut`, `stat`,
   `sleep`.
@@ -54,16 +55,30 @@ make cmd         # builds each utility into cmd/<name> for the host
 ```
 
 Each utility is `cmd/<name>.c` plus `cmd/libcmd.c` and `cmd/xgetopt.c`, linked
-with `plat-posix.c` and the host's `FLAGS_posix`. To run them from jsh, put this
-directory on PATH:
+with `plat-posix.c`, `cmd/platx-posix.c`, and the host's `FLAGS_posix`. To run
+them from jsh, put this directory on PATH:
 
 ```
 PATH=.../jsh/cmd
 ls -a | cat
 ```
 
-`ls` needs the directory-reading seam (`port_opendir`/`port_readdir`), so it
-builds only where the platform sets `PORT_HAVE_GLOB`.
+Cross-build the suite for another platform with `make cmd-<plat>`, which puts
+the binaries in `cmd/<plat>/`:
+
+```
+make cmd-win32     # mingw-w64, runs under wine
+make cmd-dos       # Open Watcom (needs WATCOM set), runs under dosbox
+```
+
+A cross build links `plat-<plat>.c` (the shell's own plat file) with
+`cmd/platx-<plat>.c` and the shared library. `ls` needs the directory reader,
+`port_opendir`/`port_readdir`, which the shell enables only where it globs
+(`PORT_HAVE_GLOB`); the Win32 and DOS shells do not, so each plat file carries
+the reader in a `#ifdef PORT_HAVE_GLOB` block that is inert for the shell, and
+the cmd build turns the flag on. The directory reader is the one place the
+utilities reach back into the shell's seam for something its default build left
+out; everything else they need beyond `port.h` is in `portx.h`.
 
 Installing them is opt-in and separate from the shell, so `make install` never
 puts a second `ls` or `cat` on a hosted system:
