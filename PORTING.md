@@ -229,12 +229,12 @@ Lessons:
   `port_isatty` returns 0 so no prompt is printed, which keeps a piped script's
   captured output clean. A genuinely interactive session gets no prompt either,
   the accepted degrade. The pre-seam build did the same.
-- The `export` soft spot is real here. The guest libc reads the environment
-  (`getenv`, `environ`) but has no `setenv`, and the spawn request carries no
-  environment, so a child inherits the shell's mounts but not its variables.
-  `port_setenv` is therefore a no-op: `export` cannot propagate a name to a
-  spawned child. The shell still keeps exported names in its own variable table,
-  so `$VAR` expansion in the shell is unaffected.
+- The `export` soft spot is real here. The guest reads the inherited
+  environment through `port_environ` at startup, but the spawn request carries
+  no environment, so `port_spawn` cannot hand a child the shell's exported
+  variables. `export` therefore does not reach a spawned child. The shell still
+  keeps exported names in its own variable table, so `$VAR` expansion in the
+  shell is unaffected.
 - `port_can_exec` returns 0 and `port_getcwd` returns NULL: the guest resolves a
   command through its fs mounts at spawn time and reports no working directory,
   so `which`/`type`/`command -v` report a name as not found and `pwd`/`$PWD`
@@ -253,12 +253,12 @@ kernel headers (`u.h`, `clib.h`), so it does not compile in this repository and
 has not been run against the real kernel since the refactor. Spawn model with
 inherited fds and a freestanding libc; the console is cooked. It leaves
 `PORT_HAVE_KILL` unset, so `kill` is not a built-in and resolves as an external
-command. Soft spot to check when first built: the `export` builtin calls
-`port_getenv`/`port_setenv`/`port_environ`, which the JOS libc may not provide
-and a porter may need to stub, as the skjegg port did. `port_can_exec` returns 0
-and `port_getcwd` returns NULL for the same reason, so `which`/`type` report
-not found and `pwd`/`$PWD` are blank until a JOS file test and getcwd are wired
-in.
+command. Soft spot to check when first built: JOS has no process environment,
+so `port_environ` lists empty and the shell starts with no imported names, and
+`port_spawn` carries only argv, so `export` cannot reach a spawned child, as on
+skjegg. `port_can_exec` returns 0 and `port_getcwd` returns NULL as well, so
+`which`/`type` report not found and `pwd`/`$PWD` are blank until a JOS file test
+and getcwd are wired in.
 
 ### DOS (`plat-dos.c`) -- built with Open Watcom, tested under dosbox
 

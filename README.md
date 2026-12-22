@@ -82,13 +82,21 @@ script, redirect it on standard input as shown above.
 
 ## Built-in commands
 
-`cd`, `exit`, `break [n]`, `continue [n]`, `return [n]`, `local`, `export`,
-`set`, `true`, `false`, and `:`. Everything else is an external program, found
-through `PATH`.
+`cd`, `pwd`, `exit`, `break [n]`, `continue [n]`, `return [n]`, `local`,
+`export`, `unset`, `set`, `shift`, `read`, `printf`, `test` (and its `[`
+spelling), `which`, `type`, `hash`, `command`, `getopts`, `alias`, `unalias`,
+`path`, `true`, `false`, and `:`. Everything else is an external program, found
+through `PATH`. The man page describes each one.
 
 `set [--] [arg ...]` replaces the positional parameters; option flags (such as
 `set -e`) are not supported, and a bare `set` leaves the parameters unchanged.
 `true`, `false`, and `:` only set the exit status.
+
+`path` edits `PATH` by whole entries (`path add`, `prepend`, `rm`, `set`, and a
+bare `path` to list), keeping `PATH` in the platform's native format. The entry
+separator is `;` on DOS and Windows and `:` elsewhere, so a script edits the
+list portably instead of writing `PATH=$PATH:dir`, which bakes in the POSIX
+separator.
 
 A platform that can signal a child the shell started, and has no external kill
 to use instead, adds a `kill` built-in by setting `PORT_HAVE_KILL`. The POSIX
@@ -100,7 +108,7 @@ build leaves it unset, so `kill` there runs the system `/bin/kill`.
 - Filename (pathname) globbing on the command line. The `*`, `?`, and `[...]`
   metacharacters are matched only in `case` patterns, not expanded against
   the filesystem.
-- The built-ins `eval`, `exec`, `.` (dot), and `test`/`[`.
+- The built-ins `eval`, `exec`, and `.` (dot).
 - Pipeline negation with a leading `!`. A `!` is an ordinary word character,
   so `[ a != b ]` works but `! cmd` runs a command named `!`.
 - Backquote `` `cmd` `` substitution. Use `$(cmd)` instead.
@@ -125,13 +133,15 @@ descriptors and exec's; without it a command is launched with a single
 the shell waits on a handle. `PORT_INHERIT_FDS`, `PORT_SERIAL`, and
 `PORT_HAS_RAW_TTY` refine the no-fork case.
 
-The tree ships five ports: `plat-posix.c` (the host, fork model), `plat-win32.c`
+The tree ships six ports: `plat-posix.c` (the host, fork model), `plat-win32.c`
 (spawn model, cross-built with mingw-w64 and tested under wine), `plat-dos.c`
 (serial spawn model, built with Open Watcom and tested under dosbox),
-`plat-jos.c` (the JOS kernel), and `plat-skjegg.c` (a guest under the skjegg
-sandbox runner). The last two need headers from their own source trees and do
-not build here. The default `make` builds the host POSIX binary;
-`make test-win32` and `make test-dos` build and test the Win32 and DOS binaries.
+`plat-dos16.c` (the same model in 16-bit real mode, built with ia16-elf-gcc and
+tested under dosbox), `plat-jos.c` (the JOS kernel), and `plat-skjegg.c` (a
+guest under the skjegg sandbox runner). The last two need headers from their own
+source trees and do not build here. The default `make` builds the host POSIX
+binary; `make test-win32`, `make test-dos`, and `make test-dos16` build and test
+the Windows and DOS binaries.
 
 `PORTING.md` is the full porting guide: the seam, the capability model, the
 required C library subset, how to add a platform, and notes from each port.

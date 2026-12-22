@@ -1,4 +1,4 @@
-.TH JSH 1 "2026-12-20" "jsh 1.1.0" "User Commands"
+.TH JSH 1 "2026-12-21" "jsh 1.1.0" "User Commands"
 .SH NAME
 jsh \- Jon's shell, a small Bourne-style command interpreter
 .SH SYNOPSIS
@@ -359,7 +359,13 @@ The shell exits with the status of the last command it ran.
 .SH ENVIRONMENT
 .TP
 .B PATH
-The colon-separated list of directories searched for external commands.
+The list of directories searched for external commands, separated by
+.B ;
+on DOS and Windows and
+.B :
+elsewhere. The
+.B path
+builtin edits it by whole entries.
 .SH EXAMPLES
 .nf
 x=hello
@@ -376,13 +382,11 @@ does not yet implement a script-file operand or the
 option, command-line filename globbing, backquote
 .RB \(lq "`cmd`" \(rq
 substitution, or the built-ins
-.BR export ,
 .BR eval ,
 .BR exec ,
-.BR . ,
-and
-.BR test / [ .
-Use
+and the
+.B .
+(dot) command. Use
 .B $(cmd)
 in place of backquotes.
 .PP
