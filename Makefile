@@ -120,10 +120,13 @@ test-%: port-%
 test: test-posix
 
 # Build the browser demo's jsh.wasm into docs/ for local preview. Serve the
-# docs/ directory with any static file server, then open index.html.
-demo: port-wasi
-	cp $(OUT_wasi) docs/jsh.wasm
-	@echo "built docs/jsh.wasm -- serve the docs/ directory to preview"
+# docs/ directory with any static file server, then open index.html. The demo
+# build adds PORT_WASI_HOST_SPAWN, so the page's imported /bin (ls, cat, ...)
+# runs; the plain port-wasi build the smoke test uses leaves that import out.
+demo: $(SRC) plat-wasi.c $(HDR)
+	$(CC_wasi) $(CSTD) $(CFLAGS) $(FLAGS_wasi) -DPORT_WASI_HOST_SPAWN \
+	    -o docs/jsh.wasm $(SRC) plat-wasi.c $(LIBS_wasi)
+	@echo "built docs/jsh.wasm (with the demo /bin host bridge)"
 
 version:
 	@echo $(VERSION)

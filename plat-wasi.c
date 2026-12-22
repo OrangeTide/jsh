@@ -158,6 +158,48 @@ int port_ws_termsig(int ws)  { (void)ws; return 0; }
  * Running a command (spawn model, but WASI cannot spawn)
  *************************************************************************/
 
+#ifdef PORT_WASI_HOST_SPAWN
+/*
+ * The browser demo supplies a small /bin. port_spawn hands argv and the three
+ * descriptor numbers to a host function the page imports (module "jsh", name
+ * "run"), which runs a file command such as ls or cat against the sandbox
+ * filesystem and returns its exit status, or a negative value for a command it
+ * does not implement. This import exists only in the demo build; the wasmtime
+ * smoke test builds plat-wasi.c without PORT_WASI_HOST_SPAWN and keeps the
+ * builtins-only behavior below, so it needs no such host.
+ */
+__attribute__((import_module("jsh"), import_name("run")))
+extern int jsh_host_run(const char *const *argv, int argc,
+                        int fd0, int fd1, int fd2);
+
+static int host_status;		/* status of the last host-run command */
+
+port_handle
+port_spawn(char **argv, const int fds[3], char **env)
+{
+    int argc = 0, st;
+
+    (void)env;
+    while (argv[argc] != NULL)
+        argc++;
+    st = jsh_host_run((const char *const *)argv, argc, fds[0], fds[1], fds[2]);
+    if (st < 0) {		/* the host has no such command */
+        write(STDERR_FILENO, argv[0], (size_t)strlen(argv[0]));
+        write(STDERR_FILENO, ": not found\n", 12);
+        return 0;
+    }
+    host_status = st;
+    return 1;			/* a positive handle; port_wait yields the status */
+}
+
+int
+port_wait(port_handle h, int *ws)
+{
+    (void)h;
+    *ws = host_status;
+    return 1;
+}
+#else
 /* WASI preview1 has no process creation, so no external command can run. Report
  * it the way the seam asks and return failure; jsh falls back to builtins. */
 port_handle
@@ -177,6 +219,7 @@ port_wait(port_handle h, int *ws)
     *ws = 0;
     return 1;
 }
+#endif
 
 int
 port_reap_nohang(int *ws, port_handle *who)

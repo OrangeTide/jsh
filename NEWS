@@ -2,6 +2,11 @@ NEWS -- user-visible changes in jsh
 
 Unreleased
 
+- The browser demo gained a small /bin. Because its WASI build cannot spawn, the
+  page implements ls, cat, touch, rm, mkdir, rmdir, cp and mv in JavaScript
+  against the sandbox filesystem, through a host function the demo build's
+  port_spawn calls (PORT_WASI_HOST_SPAWN). It also handles Ctrl-C (abandon the
+  line) and Ctrl-D (end the session). These are demo features, not part of jsh.
 - Command-line globbing. The patterns *, ? and [...] in a word's last path
   component are expanded against the filesystem, so "echo *" lists the current
   directory and "rm *.tmp" works. A quoted or escaped metacharacter stays
