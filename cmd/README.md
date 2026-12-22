@@ -64,6 +64,18 @@ ls -a | cat
 `ls` needs the directory-reading seam (`port_opendir`/`port_readdir`), so it
 builds only where the platform sets `PORT_HAVE_GLOB`.
 
+Installing them is opt-in and separate from the shell, so `make install` never
+puts a second `ls` or `cat` on a hosted system:
+
+```
+make install-cmd        # into $(CMDDIR), default $(PREFIX)/libexec/jsh
+make uninstall-cmd
+```
+
+`CMDDIR` is a directory of their own, off the default PATH, so they do not
+shadow the system's tools; put it on PATH (or jsh's PATH) to use them, or point
+`CMDDIR` at a hobby OS or WASI image's own `/bin`.
+
 ## Which seam each utility uses
 
 From `port.h` (the shell seam): `echo`, `cat`, `pwd`, `env`, `true`, `false`

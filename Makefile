@@ -93,6 +93,12 @@ OUT_skjegg   ?= jsh-skjegg
 PREFIX  ?= /usr/local
 BINDIR  ?= $(PREFIX)/bin
 MANDIR  ?= $(PREFIX)/share/man/man1
+# Where `make install-cmd` puts the optional utilities: a directory of their
+# own, off the default PATH, so installing them never shadows a hosted system's
+# own ls, cat and friends. Add it to PATH (or to jsh's PATH) to use them. A
+# hobby OS or the WASI image, which wants these as its /bin, overrides CMDDIR to
+# point straight there.
+CMDDIR  ?= $(PREFIX)/libexec/jsh
 
 SRC = jsh.c
 HDR = port.h
@@ -176,6 +182,9 @@ dist: $(DISTFILES)
 	tar czf $(DISTNAME).tar.gz $(DISTNAME)
 	rm -rf $(DISTNAME)
 
+# install puts only the shell on the system. The optional cmd/ utilities are a
+# separate install-cmd into their own CMDDIR, so a hosted system is never
+# blanketed with a second ls, cat and friends unless you ask for it.
 install: port-posix
 	mkdir -p $(DESTDIR)$(BINDIR) $(DESTDIR)$(MANDIR)
 	cp $(OUT_posix) $(DESTDIR)$(BINDIR)/$(OUT_posix)
@@ -184,8 +193,19 @@ install: port-posix
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/$(OUT_posix) $(DESTDIR)$(MANDIR)/jsh.1
 
+install-cmd: cmd
+	mkdir -p $(DESTDIR)$(CMDDIR)
+	for c in $(CMDS); do cp cmd/$$c $(DESTDIR)$(CMDDIR)/$$c; done
+	@echo "installed the cmd utilities in $(DESTDIR)$(CMDDIR)"
+	@echo "put that directory on PATH (or jsh's PATH) to use them"
+
+uninstall-cmd:
+	for c in $(CMDS); do rm -f $(DESTDIR)$(CMDDIR)/$$c; done
+	-rmdir $(DESTDIR)$(CMDDIR)
+
 clean:
 	rm -f $(OUT_posix) $(OUT_win32) $(OUT_jos) $(OUT_skjegg) $(OUT_dos) \
 	      $(OUT_dos16) $(OUT_wasi) $(DISTNAME).tar.gz $(CMD_BINS)
 
-.PHONY: all cmd test demo version release-check dist install uninstall clean
+.PHONY: all cmd test demo version release-check dist install uninstall \
+        install-cmd uninstall-cmd clean

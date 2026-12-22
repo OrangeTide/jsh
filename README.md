@@ -29,7 +29,21 @@ To install the binary and the man page under `/usr/local`:
 make install
 ```
 
-Set `PREFIX` or `DESTDIR` to install elsewhere.
+Set `PREFIX` or `DESTDIR` to install elsewhere. `make install` installs only
+the shell.
+
+The optional utility suite in `cmd/` (a small `ls`, `cat`, and so on) is a
+separate, opt-in install, so a hosted system is never blanketed with a second
+set of core tools:
+
+```
+make install-cmd        # into $(CMDDIR), default $(PREFIX)/libexec/jsh
+```
+
+They go in a directory of their own, off the default PATH, so they do not shadow
+the system's own tools; add that directory to PATH (or to jsh's PATH) to use
+them. A hobby OS or the WASI image that wants them as its `/bin` overrides
+`CMDDIR`. See `cmd/README.md`.
 
 To run the test suite, which feeds scripts to the built binary and checks
 their output:
