@@ -48,11 +48,10 @@ jobs:
           mkdir -p "$HOME/wasi-sdk-dl"
           tar xzf /tmp/wasi-sdk.tar.gz -C "$HOME/wasi-sdk-dl" --strip-components=1
 
-      - name: Build jsh.wasm
-        run: make port-wasi WASI_SDK="$HOME/wasi-sdk-dl"
-
-      - name: Assemble the site
-        run: cp jsh.wasm docs/jsh.wasm
+      - name: Build the demo jsh.wasm into docs/
+        # make demo builds with PORT_WASI_HOST_SPAWN, so the page's /bin works;
+        # a plain port-wasi build would report every file command as not found.
+        run: make demo WASI_SDK="$HOME/wasi-sdk-dl"
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
