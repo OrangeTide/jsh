@@ -20,4 +20,26 @@ void cmd_warn(const char *prog, const char *msg, const char *arg);
  * success, -1 on a read or write error. */
 int cmd_copy(int in, int out);
 
+/*
+ * A buffered reader over a descriptor, so a utility reads bytes or lines
+ * through the seam without assuming stdio buffering (the shell reads its own
+ * input the same way). Declare one on the stack and cmd_in_init it.
+ */
+struct cmd_in {
+    int fd;
+    int pos, len;
+    char buf[4096];
+};
+
+/* Prepare in to read from descriptor fd. */
+void cmd_in_init(struct cmd_in *in, int fd);
+
+/* The next byte as 0..255, -1 at end of input, or -2 on a read error. */
+int cmd_getc(struct cmd_in *in);
+
+/* Read a line, without its newline, from in into buf: at most cap-1 bytes,
+ * null-terminated. Returns the length, -1 at end of input, or -2 on a read
+ * error. A line longer than cap-1 is truncated and the overflow discarded. */
+int cmd_getline(struct cmd_in *in, char *buf, int cap);
+
 #endif /* LIBCMD_H */

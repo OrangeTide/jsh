@@ -29,4 +29,10 @@ int portx_mkdir(const char *path);
  * on success, <0 on error. */
 int portx_rename(const char *oldpath, const char *newpath);
 
+/* Remove the directory path, which must be empty. Returns 0 on success, <0 on
+ * error (it is not a directory, is not empty, or does not exist). The shell's
+ * port_remove unlinks a file and will not remove a directory, so this is the
+ * utilities' own. */
+int portx_rmdir(const char *path);
+
 #endif /* JSH_PORTX_H */

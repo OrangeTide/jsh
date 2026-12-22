@@ -34,14 +34,15 @@ either.
   from tinyserver. It keeps its own notice.
 - `libcmd.c`, `libcmd.h` -- the handful of helpers every utility was otherwise
   reinventing: a basename for diagnostics, a write-all that resumes a short
-  write, a one-line error reporter, and a read-to-write copy loop. All built on
-  the seam.
+  write, a one-line error reporter, a read-to-write copy loop, and a buffered
+  reader (`cmd_in` with `cmd_getc` / `cmd_getline`) so a utility reads bytes or
+  lines through the seam without assuming stdio. All built on the seam.
 - `portx.h` -- the extension seam the shell does not have: the `portx_*`
   functions the utilities need beyond `port.h`.
 - `platx-posix.c` -- the POSIX implementation of `portx.h`. One `platx-<plat>.c`
   per platform, built alongside the shell's `plat-<plat>.c`.
 - One `.c` per utility: `echo`, `cat`, `pwd`, `env`, `true`, `false`, `ls`,
-  `rm`, `mkdir`, `mv`.
+  `rm`, `mkdir`, `mv`, `cp`, `rmdir`, `wc`, `head`, `tail`, `cut`.
 
 ## Building
 
@@ -67,21 +68,26 @@ builds only where the platform sets `PORT_HAVE_GLOB`.
 
 From `port.h` (the shell seam): `echo`, `cat`, `pwd`, `env`, `true`, `false`
 use the byte, file and environment primitives; `ls` adds the directory reader;
-`rm` adds `port_remove`.
+`rm` adds `port_remove`; `cp`, `wc`, `head`, `tail` and `cut` add nothing beyond
+the file and byte primitives (they read through `libcmd`'s buffered reader).
 
 From `portx.h` (the extension seam): `mkdir` uses `portx_mkdir`, `mv` uses
-`portx_rename`.
+`portx_rename`, `rmdir` uses `portx_rmdir`. The shell's `port_remove` unlinks a
+file and will not remove a directory, so directory removal is the utilities'
+own.
 
 ## Adding more
-
-Utilities worth adding next split into two groups.
-
-Need no new seam primitive, just more C over what both seams already expose:
-`cp` (open read, open write, copy), `rmdir` (remove with a directory check
-through `port_filestat`), `wc`, `head`, `tail`, and `cut`.
 
 Need a small addition to the extension seam, designed when we get there:
 `sleep` (`portx_sleep`), and a long `ls -l` or a `stat` (a richer file-stat
 that reports size, mode and mtime, where `port_filestat` reports only a
 predicate bitmask today). These grow `portx.h` and each `platx-*.c`, and leave
 the shell and its plat files untouched.
+
+## Limits
+
+These are small utilities, not GNU coreutils. `cut` reads a line into a fixed
+buffer (8 KB) and truncates a longer one. `tail` reads the input through a fixed
+window (64 KB), so with more input than that it prints the last N lines that
+fall within the final window. `cp` and `mv` take one source and one
+destination; they do not operate on directories or preserve mode and times.

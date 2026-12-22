@@ -4,6 +4,7 @@
 
 #include <stdio.h>      /* rename */
 #include <sys/stat.h>   /* mkdir */
+#include <unistd.h>     /* rmdir */
 
 int
 portx_mkdir(const char *path)
@@ -15,4 +16,10 @@ int
 portx_rename(const char *oldpath, const char *newpath)
 {
     return rename(oldpath, newpath);
+}
+
+int
+portx_rmdir(const char *path)
+{
+    return rmdir(path);
 }
