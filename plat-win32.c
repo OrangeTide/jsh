@@ -1,4 +1,4 @@
-/* plat-win32.c : the Win32 port of jsh */
+/* plat-win32.c : the Win32 platform for jsh */
 
 /*
  * Build with mingw-w64 (runs on Windows, and under wine for testing):
@@ -9,7 +9,7 @@
  * POSIX-shaped descriptor calls (_open, _dup2, _pipe, ...) and _spawnvp starts
  * a child that inherits the caller's descriptors 0-2, so it is the spawn model
  * with PORT_INHERIT_FDS: port_spawn rebinds the shell's own fds to the wanted
- * ones, spawns, and restores, exactly like the JOS and (coming) DOS ports. The
+ * ones, spawns, and restores, exactly like the JOS and DOS platforms. The
  * console is left cooked (no raw line editor yet), so PORT_HAS_RAW_TTY is unset
  * and jsh uses the cooked reader; the console echoes and edits input itself.
  *
@@ -196,7 +196,7 @@ port_wait(port_handle h, int *ws)
     return 1;
 }
 
-/* No non-blocking child reap in this port; a backgrounded child is left to the
+/* No non-blocking child reap on this platform; a backgrounded child is left to the
  * system when the shell exits. */
 int
 port_reap_nohang(int *ws, port_handle *who)

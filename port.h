@@ -9,7 +9,7 @@
  *
  * A platform is described by a handful of capability macros, set with -D on
  * the build command. jsh.c branches on these, never on a platform name, so a
- * new port writes one plat file and picks the flags that match it.
+ * new platform is one plat file and the flags that match it.
  *
  *   PORT_HAVE_FORK    The platform has fork(). jsh isolates a subshell and
  *                     each pipeline stage with a real child process, the way
@@ -49,8 +49,8 @@
  *
  *   PORT_LIBC_FREESTANDING  The platform's C library is not reached through the
  *                     usual <stdio.h> family. port.h then leaves the standard
- *                     includes to the plat file (see below). Most ports do not
- *                     set this.
+ *                     includes to the plat file (see below). Most platforms do
+ *                     not set this.
  *
  *   PORT_PATH_SEP     The character that separates entries in the PATH
  *                     variable, as a char constant. Defaults to ':' (POSIX).
@@ -155,7 +155,7 @@ int   port_getpid(void);                              /* for $$ */
 int   port_can_exec(const char *path);
 
 /* File predicates for the test builtin. Return a bitmask of the PORT_F_* bits
- * true of path, or 0 when it does not exist or cannot be examined (so a port
+ * true of path, or 0 when it does not exist or cannot be examined (so a platform
  * that cannot stat leaves every file test false). */
 #define PORT_F_EXIST 0x01
 #define PORT_F_REG   0x02      /* a regular file */

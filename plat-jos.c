@@ -1,4 +1,4 @@
-/* plat-jos.c : the JOS port of jsh */
+/* plat-jos.c : the JOS platform for jsh */
 
 /*
  * Build (in the JOS tree, which has the headers this needs):

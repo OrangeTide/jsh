@@ -1,4 +1,4 @@
-/* plat-dos16.c : the 16-bit real-mode DOS port of jsh */
+/* plat-dos16.c : the 16-bit real-mode DOS platform for jsh */
 
 /*
  * Build with ia16-elf-gcc for 16-bit real-mode DOS (runs under dosbox):
@@ -6,7 +6,7 @@
  *       -DPORT_INHERIT_FDS -DPORT_SERIAL \
  *       jsh.c plat-dos16.c -li86 -o jsh.exe
  *
- * This is the same spawn model as the 32-bit Open Watcom port (plat-dos.c):
+ * This is the same spawn model as the 32-bit Open Watcom plat file (plat-dos.c):
  * DOS runs one program at a time, so spawnvpe(P_WAIT, ...) starts a child and
  * does not return until it exits, and there are no pipes. PORT_INHERIT_FDS
  * (the child inherits the shell's descriptors 0-2; port_spawn rebinds them,

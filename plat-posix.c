@@ -1,4 +1,4 @@
-/* plat-posix.c : the POSIX port of jsh (the reference seam) */
+/* plat-posix.c : the POSIX platform for jsh (the reference seam) */
 
 /*
  * Build: cc -std=c99 -D_POSIX_C_SOURCE=200809L \
