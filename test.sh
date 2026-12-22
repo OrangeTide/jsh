@@ -440,5 +440,25 @@ else
 	printf 'FAIL: --version\n  expected: %s\n  got:      %s\n' "$want" "$got"
 fi
 
+# -i forces prompts on a non-terminal stdin, and they go to standard error, so
+# standard output stays just the commands' own output.
+iout=$(printf 'echo hi\n' | "$jsh" -i 2>/dev/null)
+if [ "$iout" = "hi" ]; then
+	pass=$((pass + 1))
+else
+	fail=$((fail + 1))
+	printf 'FAIL: -i stdout clean\n  expected: hi\n  got:      %s\n' "$iout"
+fi
+
+# The prompts appear on standard error, and PS1 takes effect from the next line.
+ierr=$(printf 'echo hi\nPS1="jsh%% "\n' | "$jsh" -i 2>&1 >/dev/null)
+case $ierr in
+*"jsh% ")
+	pass=$((pass + 1)) ;;
+*)
+	fail=$((fail + 1))
+	printf 'FAIL: -i PS1 on stderr\n  got:      %s\n' "$ierr" ;;
+esac
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

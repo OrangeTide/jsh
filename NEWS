@@ -2,6 +2,14 @@ NEWS -- user-visible changes in jsh
 
 Unreleased
 
+- The PS1 and PS2 prompts now go to standard error instead of standard output,
+  as an interactive shell's prompts do, so a redirected standard output no
+  longer carries them.
+- Added the -i option. It reads standard input as an interactive session and
+  prints the prompts even when standard input is not a terminal. Raw-mode line
+  editing and the input echo still happen only on a real terminal. It suits a
+  front end that drives jsh over a pipe and wants its prompts, such as the
+  browser demo.
 - Added the exec builtin. With a command it replaces the shell: on a platform
   with fork it execs in place, and without one it runs the command and exits
   with its status. With no command, a redirection on exec is applied to the

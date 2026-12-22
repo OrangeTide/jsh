@@ -47,8 +47,10 @@ build reads it from there: `make version` prints it, and `make dist` builds a
 With no operands jsh reads commands from standard input. At an interactive
 terminal it prints `$PS1` before each line (default `$ `, and `$PS2`, default
 `> `, while a compound command is still open) and echoes what you type; when
-standard input is a pipe or a file it stays quiet and just runs the script. Run
-it one of these ways:
+standard input is a pipe or a file it stays quiet and just runs the script. The
+prompts go to standard error, so a redirected standard output stays clean, and
+`-i` forces them on when standard input is not a terminal (for a front end that
+drives jsh over a pipe). Run it one of these ways:
 
 ```
 jsh script.sh arg1 arg2      # run a script file

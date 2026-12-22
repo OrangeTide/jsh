@@ -593,6 +593,7 @@ main(int argc, char *argv[])
 
     const char *scriptfile = NULL;
     int ai = 1;			/* first argv index not yet given a role */
+    int force_interactive = 0;	/* -i: prompt even when input is not a tty */
 
     if (argc > 0)
         pos_zero = argv[0];	/* $0 default: the shell's own name */
@@ -602,6 +603,7 @@ main(int argc, char *argv[])
      *   jsh                 read standard input (a REPL on a terminal)
      *   jsh -c CMD [N [A..]] run the string CMD; N becomes $0, A.. the $1..
      *   jsh -s [args...]     read standard input; args become $1..
+     *   jsh -i [args...]     read standard input as a REPL, prompts forced on
      *   jsh FILE [args...]   run the script FILE; args become $1..
      *   jsh --version        print the version and exit
      * The first operand that is not an option is a script file. Arguments after
@@ -623,6 +625,9 @@ main(int argc, char *argv[])
     } else if (argc > 1 && (strcmp(argv[1], "-s") == 0 ||
                             strcmp(argv[1], "-") == 0)) {
         ai = 2;				/* read standard input; args are $1.. */
+    } else if (argc > 1 && strcmp(argv[1], "-i") == 0) {
+        force_interactive = 1;		/* prompt even on a non-terminal stdin */
+        ai = 2;				/* read standard input; args are $1.. */
     } else if (argc > 1 && argv[1][0] == '-') {
         fprintf(stderr, "jsh: unknown option %s\n", argv[1]);
         return 2;
@@ -643,11 +648,13 @@ main(int argc, char *argv[])
         }
     }
     /*
-     * Interactive only when the script comes from standard input and that is a
-     * terminal. A -c string or a named file is never interactive, so neither
-     * prompts nor enters raw mode.
+     * Interactive when the script comes from standard input and that is a
+     * terminal, or when -i forces it on a non-terminal stdin. A -c string or a
+     * named file is never interactive. Interactive mode writes the prompts; the
+     * raw-tty reader still enters raw mode and echoes only on a real terminal.
      */
-    terminal_mode = (input_str == NULL && scriptfile == NULL) && port_isatty();
+    terminal_mode = (input_str == NULL && scriptfile == NULL) &&
+                    (force_interactive || port_isatty());
     atexit(port_term_restore);
     import_environ();	/* make $HOME, $PATH and the rest visible to expansion */
     set_pwd(NULL);	/* seed $PWD from the directory the shell starts in */
@@ -960,13 +967,22 @@ xgetline(unsigned start)
     if (input_buffered)
         return xgetline_buffered(start);
 
-    port_term_raw();
+    /*
+     * Raw mode and the echo belong to a real terminal we own, not to the -i
+     * flag: with -i on a pipe there is nothing to put in raw mode and the host
+     * supplies no echo to suppress, so key those on port_isatty, not on
+     * terminal_mode (which here only decides whether a prompt was written).
+     */
+    int tty = port_isatty();
+
+    if (tty)
+        port_term_raw();
     for (len = start; len < MAXLINE; ) {
         e = (int)port_read(input_fd, &c, 1);
         if (e < 0) die_p("read");
         if (e == 0 || c == '\n' || c == '\r') { /* end on EOF, CR, or LF */
             if (e == 0) last_line = 1;
-            if (terminal_mode)
+            if (tty)
                 full_write(STDOUT_FILENO, crlf, 2);
             linebuf_len = len;
             *p = 0;
@@ -977,12 +993,12 @@ xgetline(unsigned start)
             if (len > 0) {
                 len--;
                 p--;
-                if (terminal_mode)
+                if (tty)
                     full_write(STDOUT_FILENO, "\b \b", 3); /* destructive erase */
             }
             continue;
         }
-        if (terminal_mode)
+        if (tty)
             full_write(STDOUT_FILENO, &c, 1); /* echo as the user types */
         *p++ = c;
         len++;
@@ -2432,7 +2448,9 @@ get_var(const char *var)
  * show_prompt - write an interactive prompt: the value of shell variable var
  * (PS1 for the main prompt, PS2 for a continued line) if it is set, otherwise
  * the built-in default. The value is used literally, with no expansion, so a
- * prompt holds a fixed string rather than, say, the current directory.
+ * prompt holds a fixed string rather than, say, the current directory. The
+ * prompt goes to standard error, as an interactive shell's does, so a
+ * redirected or captured standard output stays free of it.
  */
 static void
 show_prompt(const char *var, const char *dflt)
@@ -2441,7 +2459,14 @@ show_prompt(const char *var, const char *dflt)
 
     if (p == NULL)
         p = dflt;
-    full_write(STDOUT_FILENO, p, strlen(p));
+    /*
+     * Flush pending builtin output first. Builtins write to jout (buffered),
+     * while this prompt and command output go straight to a descriptor; without
+     * the flush a prompt could overtake output that is still in jout's buffer,
+     * which matters when standard output and standard error share a stream.
+     */
+    fflush(jout);
+    full_write(STDERR_FILENO, p, strlen(p));
 }
 
 /*

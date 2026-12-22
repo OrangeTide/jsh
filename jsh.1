@@ -3,6 +3,7 @@
 jsh \- Jon's shell, a small Bourne-style command interpreter
 .SH SYNOPSIS
 .B jsh
+.RB [ \-i ]
 .RI [ arg
 .IR ... ]
 .br
@@ -41,8 +42,12 @@ open it prints the value of
 .B PS2
 (default
 .RB \(lq "> " \(rq ).
+The prompts go to standard error, as an interactive shell's do, so a redirected
+standard output stays free of them.
 When standard input is a pipe or a file it prints no prompt and does not echo,
-and simply runs the script:
+and simply runs the script (unless
+.B \-i
+forces the prompts on):
 .PP
 .RS 4
 .nf
@@ -94,6 +99,17 @@ Read the script from standard input and treat the
 operands as positional parameters. A lone
 .B \-
 means the same.
+.TP
+.B \-i
+Read the script from standard input as an interactive session, printing the
+.B PS1
+and
+.B PS2
+prompts even when that input is not a terminal. Raw-mode line editing and the
+input echo still happen only on a real terminal. This is for a front end that
+drives
+.B jsh
+over a pipe and wants its prompts.
 .TP
 .B \-\-version
 Print the version and exit. This must be the first argument.
