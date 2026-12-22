@@ -298,6 +298,42 @@ sourced
 hi world'
 check 'dot missing' '. /no/such/jsh/file 2>/dev/null; echo rc=$?' 'rc=1'
 
+# Here-documents: body runs to a line equal to the delimiter.
+check 'heredoc basic' 'cat <<EOF
+one
+two
+EOF' 'one
+two'
+check 'heredoc expands' 'x=planet
+cat <<EOF
+hello $x
+EOF' 'hello planet'
+check 'heredoc quoted literal' "x=planet
+cat <<'EOF'
+hello \$x
+EOF" 'hello $x'
+check 'heredoc then pipe' 'cat <<EOF | tr a-z A-Z
+quiet
+EOF' 'QUIET'
+check 'heredoc then cmd' 'cat <<EOF; echo after
+body
+EOF' 'body
+after'
+check 'heredoc dash strips tabs' 'cat <<-EOF
+	tabbed
+	EOF' 'tabbed'
+check 'heredoc feeds read' 'read a b <<EOF
+x y
+EOF
+echo "$a-$b"' 'x-y'
+check 'heredoc in loop' 'for n in 1 2
+do
+cat <<EOF
+n=$n
+EOF
+done' 'n=1
+n=2'
+
 # Multi-line compound commands: the reader pulls continuation lines while a
 # compound is open, so for/while/if/case/funcdef may span several lines.
 check 'multiline for' 'for i in a b c

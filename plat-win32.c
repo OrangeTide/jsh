@@ -112,6 +112,23 @@ port_open_write(const char *path, int append)
     return _open(path, flags, _S_IREAD | _S_IWRITE);
 }
 
+char *
+port_tmpname(char *buf, int cap)
+{
+    static unsigned seq;
+    int n = snprintf(buf, (size_t)cap, "jsht%03u.tmp", seq++ % 1000u);
+
+    if (n <= 0 || n >= cap)
+        return NULL;
+    return buf;
+}
+
+int
+port_remove(const char *path)
+{
+    return remove(path);
+}
+
 /*************************************************************************
  * Wait-status decoding
  *

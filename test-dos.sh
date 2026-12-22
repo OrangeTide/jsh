@@ -62,6 +62,9 @@ printf '%s\n' \
     'echo one > ap.txt' \
     'echo two >> ap.txt' \
     'cat < ap.txt' \
+    'cat <<EOF' \
+    'hd body' \
+    'EOF' \
     'echo [$(echo nested)]' \
     'echo $(echo hi | upper)' \
     'export X=1' \
@@ -108,7 +111,7 @@ printf '%s\n' \
     'path' \
     'echo ok2' > "$run/in.txt"
 
-want=$(printf '%s\n' hello\ world HI written one two '[nested]' HI 1 a b c ok yep 0 done \
+want=$(printf '%s\n' hello\ world HI written one two 'hd body' '[nested]' HI 1 a b c ok yep 0 done \
     yes yes yes yes yes 1 yes no 2 hi-42 hi 'one two' 'A B C' 'alias sx=echo y' hi \
     C:/zero C:/one C:/Bin ok2)
 

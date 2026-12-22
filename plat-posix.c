@@ -151,6 +151,28 @@ port_open_write(const char *path, int append)
     return open(path, flags, 0666);
 }
 
+char *
+port_tmpname(char *buf, int cap)
+{
+    static unsigned seq;
+    const char *dir = getenv("TMPDIR");
+    int n;
+
+    if (dir == NULL || dir[0] == '\0')
+        dir = "/tmp";
+    n = snprintf(buf, (size_t)cap, "%s/jsh%d-%u.tmp", dir,
+                 (int)getpid(), seq++);
+    if (n <= 0 || n >= cap)
+        return NULL;
+    return buf;
+}
+
+int
+port_remove(const char *path)
+{
+    return unlink(path);
+}
+
 /*************************************************************************
  * Wait-status decoding
  *************************************************************************/

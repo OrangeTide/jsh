@@ -129,6 +129,9 @@
  * [ ] The hash cache stores a resolved path only up to HASHPATH (256) bytes and
  *     skips a longer one, which then resolves afresh every time rather than
  *     caching. The cap keeps the cache a small fixed array for tiny targets.
+ * [ ] A here-document (<<WORD) inside $(...) is not collected: the body would
+ *     have to come from the surrounding input, which the captured text has
+ *     already passed. Use a here-document at the top level instead.
  * [x] Keywords should only be parsed in command positions. A reserved word past
  *     the command name is now an ordinary argument (echo done prints "done").
  *
@@ -262,7 +265,9 @@ struct node_redir {
     int type;       /* N_REDIR */
     int rtype;      /* T_LESS, T_GREAT, T_DGREAT, T_DLESS */
     int fd;         /* file descriptor (-1 = default) */
-    char *file;
+    char *file;     /* target file name; for T_DLESS the body is in heredoc */
+    char *heredoc;  /* here-document body (T_DLESS only), else NULL */
+    int heredoc_expand; /* expand $ in the body (unquoted delimiter) */
     struct node *cmd;
 };
 
@@ -1434,6 +1439,121 @@ is_assignment_word(const char *w)
     return w[i] == '=';
 }
 
+/* Growing scratch buffer for assembling a here-document body. */
+static char *hd_buf;
+static int hd_cap;
+static int hd_len;
+
+static void
+hd_append(const char *s, int n)
+{
+    if (hd_len + n + 1 > hd_cap) {
+        while (hd_len + n + 1 > hd_cap)
+            hd_cap = hd_cap ? hd_cap * 2 : 256;
+        hd_buf = realloc(hd_buf, hd_cap);
+        if (hd_buf == NULL)
+            die("out of memory");
+    }
+    memcpy(hd_buf + hd_len, s, n);
+    hd_len += n;
+}
+
+/*
+ * collect_heredoc - read a here-document body at parse time and return it as an
+ * owned string (arena, or malloc inside a funcdef, like the rest of the tree).
+ * The body runs from the line after the operator up to a line equal to delim;
+ * with strip set (the <<- form) leading tabs are dropped from each body line
+ * and from the delimiter line. Reading happens here, as the command is parsed,
+ * so the body lines are consumed before they would be read as commands.
+ *
+ * Two sources: normal input is read a line at a time with xgetline, and the
+ * unparsed remainder of the current line is saved and restored around the
+ * reads so the rest of the line (a pipe, a following command) still parses.
+ * When parsing a string in place (eval and the dot command set lex_from_string)
+ * the body is scanned from the string and spliced out so the remainder follows
+ * the delimiter line.
+ */
+static char *
+collect_heredoc(const char *delim, int strip)
+{
+    char *body;
+    int dlen = (int)strlen(delim);
+
+    hd_len = 0;
+
+    if (lex_from_string) {
+        char *line_end = strchr(lexpos, '\n');
+
+        if (line_end != NULL) {
+            char *scan = line_end + 1, *afterdelim = NULL;
+
+            while (*scan) {
+                char *nl = strchr(scan, '\n');
+                int linelen = nl ? (int)(nl - scan) : (int)strlen(scan);
+                int skip = 0;
+
+                if (strip)
+                    while (skip < linelen && scan[skip] == '\t')
+                        skip++;
+                if (linelen - skip == dlen &&
+                    strncmp(scan + skip, delim, dlen) == 0) {
+                    afterdelim = nl ? nl + 1 : scan + linelen;
+                    break;
+                }
+                hd_append(scan + skip, linelen - skip);
+                hd_append("\n", 1);
+                if (!nl) {
+                    scan += linelen;
+                    break;
+                }
+                scan = nl + 1;
+            }
+            if (afterdelim == NULL) {
+                fprintf(stderr, "jsh: here-document delimited by end of "
+                        "input (wanted %s)\n", delim);
+                afterdelim = scan;
+            }
+            /* splice the body out: the rest follows the current line's end */
+            memmove(line_end + 1, afterdelim, strlen(afterdelim) + 1);
+        }
+    } else {
+        char *remainder = xstrdup(lexpos);
+
+        for (;;) {
+            const char *l;
+            int skip = 0;
+
+            if (terminal_mode)
+                show_prompt("PS2", cont_prompt);
+            if (xgetline(0) < 0) {
+                fprintf(stderr, "jsh: here-document delimited by end of "
+                        "file (wanted %s)\n", delim);
+                break;
+            }
+            l = linebuf;
+            if (strip)
+                while (l[skip] == '\t')
+                    skip++;
+            if ((int)(linebuf_len) - skip == dlen &&
+                strcmp(l + skip, delim) == 0)
+                break;
+            hd_append(l + skip, (int)linebuf_len - skip);
+            hd_append("\n", 1);
+        }
+        strcpy(linebuf, remainder);
+        linebuf_len = (unsigned)strlen(remainder);
+        lexpos = linebuf;
+        have_peek = 0;
+        free(remainder);
+    }
+
+    body = node_alloc(hd_len + 1);
+    if (hd_len)
+        memcpy(body, hd_buf, hd_len);
+    body[hd_len] = '\0';
+    return body;
+}
+
 /*
  * Parse a simple command given its first word (argv[0]) already in hand, plus
  * its arguments and redirections. Returns the head node: an N_CMD, possibly
@@ -1494,7 +1614,37 @@ redir:
             redir->rtype = tok;
             redir->fd = fd;
             redir->file = file;
+            redir->heredoc = NULL;
+            redir->heredoc_expand = 0;
             redir->cmd = head;
+
+            if (tok == T_DLESS) {
+                /*
+                 * A here-document: the word is the delimiter. A leading '-'
+                 * (the <<- form) strips leading tabs from the body. A quote or
+                 * backslash in the delimiter makes the body literal; strip
+                 * those quoting characters to get the delimiter text. Then read
+                 * the body from the input now.
+                 */
+                char *d = cur_tok.str, *r, *w;
+                int strip = 0;
+
+                redir->heredoc_expand = 1;
+                if (d[0] == '-') {
+                    strip = 1;
+                    d++;
+                }
+                for (r = w = d; *r; r++) {
+                    if (*r == '\'' || *r == '"' || *r == '\\') {
+                        redir->heredoc_expand = 0;
+                        continue;
+                    }
+                    *w++ = *r;
+                }
+                *w = '\0';
+                redir->heredoc = collect_heredoc(d, strip);
+            }
+
             head = (struct node *)redir;
             fd = -1;
         } else {
@@ -2920,7 +3070,7 @@ capture_command(const char *text)
  * Returns arena-allocated expanded string.
  */
 static char *
-expand_core(const char *start, char **maskp)
+expand_core(const char *start, char **maskp, int heredoc)
 {
     unsigned baselen = 256, plen;
     char *base, *mask, *p;
@@ -2948,17 +3098,25 @@ restart:
 #define EMIT(c) EMITF((c), 0)
 
     while (*s) {
-        /* single quote toggle -- not inside double quotes */
-        if (*s == '\'' && quoting != 2) {
+        /*
+         * In here-document mode quotes are literal and only $ (and a backslash
+         * before $, backtick or backslash) is special, so skip the quote
+         * toggles and the general backslash escape and let those bytes fall
+         * through to the literal copy at the end.
+         */
+        if (*s == '\'' && quoting != 2 && !heredoc) {
+            /* single quote toggle -- not inside double quotes */
             quoting = (quoting == 1) ? 0 : 1;
             s++;
-        } else if (*s == '"' && quoting != 1) { /* double quote toggle -- not inside single quotes */
+        } else if (*s == '"' && quoting != 1 && !heredoc) { /* double quote toggle -- not inside single quotes */
             quoting = (quoting == 2) ? 0 : 2;
             s++;
         } else if (quoting == 1) { /* inside single quotes, everything is literal */
             EMIT(*s);
             s++;
-        } else if (*s == '\\' && s[1]) { /* backslash escape -- outside single quotes */
+        } else if (*s == '\\' && s[1] &&
+                   (!heredoc || s[1] == '$' || s[1] == '\\' || s[1] == '`')) {
+            /* backslash escape -- outside single quotes */
             s++;
             EMIT(*s);
             s++;
@@ -3112,7 +3270,17 @@ restart:
 static char *
 expand_string(const char *s)
 {
-    return expand_core(s, NULL);
+    return expand_core(s, NULL, 0);
+}
+
+/*
+ * expand a here-document body: $ expansions as in a double-quoted word, but
+ * quotes are literal and no field splitting happens.
+ */
+static char *
+expand_heredoc(const char *s)
+{
+    return expand_core(s, NULL, 1);
 }
 
 /* the current field-splitting set: $IFS, or space/tab/newline by default */
@@ -3146,7 +3314,7 @@ expand_fields(const char *s, char **argv, int *argc, int max)
     int mark = arena_off;	/* expand_core's scratch (exp, mask) starts here */
     int first = *argc;		/* the first field this call appends */
 
-    exp = expand_core(s, &mask);
+    exp = expand_core(s, &mask, 0);
     ifs = cur_ifs();
 
     while (exp[i]) {
@@ -4725,11 +4893,9 @@ redir_default_fd(int rtype)
         default_fd = STDOUT_FILENO;
         break;
     case T_LESS:
+    case T_DLESS:
         default_fd = STDIN_FILENO;
         break;
-    case T_DLESS:
-        die("<< not supported");
-        return -1;
     default:
         die("unsupported redirection");
         return -1;
@@ -4737,6 +4903,47 @@ redir_default_fd(int rtype)
     return default_fd;
 }
 #endif
+
+/*
+ * heredoc_fd - stage a here-document body and return a descriptor open for
+ * reading it. The body (expanded unless the delimiter was quoted) is written to
+ * a temporary file, which is then opened for reading and removed: a child that
+ * inherits or is handed the descriptor reads the body, and on a system that
+ * cannot delete an open file the temporary lingers until it is closed or the
+ * system clears it. A temporary file works on every process model, fork or
+ * spawn, and never deadlocks the way a pipe would on a body larger than the
+ * pipe buffer. Returns the read descriptor, or -1 after a message.
+ */
+static int
+heredoc_fd(struct node *n)
+{
+    const char *body = n->redir.heredoc ? n->redir.heredoc : "";
+    char *text = n->redir.heredoc_expand ? expand_heredoc(body) : (char *)body;
+    char tmp[JSH_TMPMAX];
+    int wfd, rfd, len = (int)strlen(text);
+
+    if (!port_tmpname(tmp, sizeof tmp)) {
+        fprintf(stderr, "jsh: cannot name a temporary file for <<\n");
+        return -1;
+    }
+    wfd = port_open_write(tmp, 0);
+    if (wfd < 0) {
+        perror(tmp);
+        return -1;
+    }
+    if (len > 0 && port_write(wfd, text, len) != len) {
+        perror(tmp);
+        port_close(wfd);
+        port_remove(tmp);
+        return -1;
+    }
+    port_close(wfd);
+    rfd = port_open_read(tmp);
+    if (rfd < 0)
+        perror(tmp);
+    port_remove(tmp);		/* unlinked now where the OS allows it */
+    return rfd;
+}
 
 /*
  * redir_open - open the file for one N_REDIR node. Returns the fd and sets
@@ -4768,8 +4975,8 @@ redir_open(struct node *n, int *slot)
         fd = port_open_read(n->redir.file);
         break;
     case T_DLESS:
-        die("<< not supported");
-        return -1;
+        *slot = n->redir.fd < 0 ? STDIN_FILENO : n->redir.fd;
+        return heredoc_fd(n);
     default:
         die("unsupported redirection");
         return -1;

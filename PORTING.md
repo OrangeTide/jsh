@@ -112,6 +112,14 @@ in-process builtin unredirected.
   descriptors can carry a text/binary distinction must set standard input to
   binary (as the Win32 and DOS ports do in `port_init`) so the byte counts the
   reader tracks match the file offsets `port_lseek` reports.
+- **Temporary files**: `port_tmpname` (fill a buffer with a fresh temp path,
+  `JSH_TMPMAX` bytes) and `port_remove` (delete by path). Every plat needs them:
+  a here-document body is staged through a temp file on every process model, and
+  a `PORT_SERIAL` platform also runs a pipeline and `$(...)` through them. A name
+  reused across the short run is fine; the caller opens the path with
+  `port_open_write`/`port_open_read`. The here-document opens the file for
+  reading and removes it at once, so where the system allows deleting an open
+  file nothing is left behind.
 - **Wait status**: `port_ws_exited`, `port_ws_code`, `port_ws_signaled`,
   `port_ws_termsig`. The wait calls fill an `int` whose encoding is the
   platform's own; jsh reads it only through these four.

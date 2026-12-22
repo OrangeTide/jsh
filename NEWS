@@ -2,6 +2,12 @@ NEWS -- user-visible changes in jsh
 
 Unreleased
 
+- Here-documents (<<WORD) now work. The body, read from the lines up to a line
+  equal to WORD, is fed to the command's standard input. It undergoes $
+  expansion like a double-quoted string unless the delimiter is quoted
+  (<<'WORD'), which makes it literal; <<-WORD strips leading tabs. The body is
+  staged through a temporary file, which works on every process model. A
+  here-document inside $(...) is not supported.
 - The interactive prompts are now the shell variables PS1 (the main prompt,
   default "$ ") and PS2 (shown while a compound command spans lines, default
   "> "). Each is used literally, with no expansion.

@@ -225,8 +225,23 @@ Redirect standard output to
 appending.
 .TP
 .BI << WORD
-Read a here-document up to a line matching
-.IR WORD .
+Feed a here-document to standard input: the lines that follow, up to a line
+equal to
+.IR WORD ,
+become the command's input. The body undergoes
+.B $
+expansion as in a double-quoted string, unless
+.I WORD
+is quoted
+.RB ( <<\(aqEOF\(aq ,
+.BI <<\e WORD ),
+which makes the body literal.
+.BI <<- WORD
+strips leading tabs from each body line and from the delimiter line. The body
+is staged through a temporary file; on a system that cannot delete an open
+file the temporary is left behind until it is closed. A here-document inside
+.B $(...)
+is not supported.
 .SH BUILTINS
 .TP
 .BI "cd " [dir]
