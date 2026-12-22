@@ -126,8 +126,10 @@ let histPos = 0;
 // The demo's /bin. jsh's WASI build cannot spawn, so port_spawn calls the host
 // function "jsh.run" this builds; it runs a small set of file commands against
 // the sandbox filesystem (the preopened directory) and writes to the command's
-// descriptors. A command it does not know returns -1, and jsh reports "not
-// found", exactly as a missing program would. The filesystem lives only for one
+// descriptors, resolving relative paths against the shell's current directory,
+// which port_spawn passes as the last argument. A command it does not know
+// returns -1, and jsh reports "not found", exactly as a missing program would.
+// The filesystem lives only for one
 // replay, and the whole session replays each time, so the files a command makes
 // are rebuilt deterministically on the next command.
 function makeBin(wasi) {
@@ -152,13 +154,39 @@ function makeBin(wasi) {
     const put = (fd, s) => wasi.fds[fd].fd_write(enc.encode(s));
     const base = (p) => p.split("/").pop();
 
+    // The shell's current directory, set per command from the cwd the WASI port
+    // passes to run(). jsh resolves paths through wasi-libc, which honors cd, but
+    // these /bin commands resolve paths themselves, so they must start from the
+    // same directory or they would ignore cd and always act on the root. cwd is
+    // an absolute logical path ("/" is the preopen root); walk it to the inode,
+    // falling back to the root if any component is missing.
+    let cwd = root;
+    const dirAt = (parts) => {
+        let dir = root();
+        for (const p of parts) {
+            const e = dir.contents.get(p);
+            if (!(e instanceof Directory))
+                return root();
+            dir = e;
+        }
+        return dir;
+    };
+    const split = (path) => path.split("/").filter((p) => p !== "" && p !== ".");
+    const setCwd = (path) => {
+        cwd = () => dirAt(split(path || ""));
+    };
+
+    // The directory a path is resolved against: the root for an absolute path,
+    // the current directory for a relative one.
+    const startOf = (path) => (path[0] === "/" ? root() : cwd());
+
     // Resolve path to { parent directory, final name }, or null if a directory
     // along the way is missing. entryAt returns the inode at path, or null.
     const locate = (path) => {
-        const parts = path.split("/").filter((p) => p !== "" && p !== ".");
+        const parts = split(path);
         if (!parts.length)
             return null;
-        let dir = root();
+        let dir = startOf(path);
         for (let i = 0; i < parts.length - 1; i++) {
             const e = dir.contents.get(parts[i]);
             if (!(e instanceof Directory))
@@ -203,7 +231,7 @@ function makeBin(wasi) {
             const targets = ops.length ? ops : ["."];
             let status = 0;
             for (const t of targets) {
-                const e = t === "." ? root() : entryAt(t);
+                const e = t === "." ? cwd() : entryAt(t);
                 if (e == null) {
                     put(err, "ls: " + t + ": No such file or directory\n");
                     status = 1;
@@ -346,8 +374,9 @@ function makeBin(wasi) {
         },
     };
 
-    const run = (argvPtr, argc, fd0, fd1, fd2) => {
+    const run = (argvPtr, argc, fd0, fd1, fd2, cwdPtr) => {
         const argv = argvOf(argvPtr, argc);
+        setCwd(cwdPtr ? cstr(cwdPtr) : "");
         const fn = cmds[base(argv[0])];
         if (!fn)
             return -1;			// unknown command: jsh says "not found"

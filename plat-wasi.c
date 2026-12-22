@@ -160,29 +160,36 @@ int port_ws_termsig(int ws)  { (void)ws; return 0; }
 
 #ifdef PORT_WASI_HOST_SPAWN
 /*
- * The browser demo supplies a small /bin. port_spawn hands argv and the three
- * descriptor numbers to a host function the page imports (module "jsh", name
- * "run"), which runs a file command such as ls or cat against the sandbox
- * filesystem and returns its exit status, or a negative value for a command it
- * does not implement. This import exists only in the demo build; the wasmtime
- * smoke test builds plat-wasi.c without PORT_WASI_HOST_SPAWN and keeps the
- * builtins-only behavior below, so it needs no such host.
+ * The browser demo supplies a small /bin. port_spawn hands argv, the three
+ * descriptor numbers, and the shell's current directory to a host function the
+ * page imports (module "jsh", name "run"), which runs a file command such as ls
+ * or cat against the sandbox filesystem and returns its exit status, or a
+ * negative value for a command it does not implement. The cwd is passed because
+ * the host /bin resolves relative paths itself, outside wasi-libc, so without it
+ * a command such as ls would always act on the preopen root and ignore cd. This
+ * import exists only in the demo build; the wasmtime smoke test builds
+ * plat-wasi.c without PORT_WASI_HOST_SPAWN and keeps the builtins-only behavior
+ * below, so it needs no such host.
  */
 __attribute__((import_module("jsh"), import_name("run")))
 extern int jsh_host_run(const char *const *argv, int argc,
-                        int fd0, int fd1, int fd2);
+                        int fd0, int fd1, int fd2, const char *cwd);
 
 static int host_status;		/* status of the last host-run command */
 
 port_handle
 port_spawn(char **argv, const int fds[3], char **env)
 {
+    char cwd[1024];
     int argc = 0, st;
 
     (void)env;
     while (argv[argc] != NULL)
         argc++;
-    st = jsh_host_run((const char *const *)argv, argc, fds[0], fds[1], fds[2]);
+    if (port_getcwd(cwd, (int)sizeof cwd) == NULL)
+        cwd[0] = '\0';
+    st = jsh_host_run((const char *const *)argv, argc,
+                      fds[0], fds[1], fds[2], cwd);
     if (st < 0) {		/* the host has no such command */
         write(STDERR_FILENO, argv[0], (size_t)strlen(argv[0]));
         write(STDERR_FILENO, ": not found\n", 12);
