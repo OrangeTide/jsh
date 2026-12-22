@@ -3026,7 +3026,7 @@ lookup_builtin(const char *cmd)
  * small and fixed; when it is full a new name simply goes uncached.
  *
  * NHASH and HASHPATH are kept deliberately small: the table is static, and a
- * freestanding port maps the image into a fixed window and zero-fills the rest
+ * freestanding platform maps the image into a fixed window and zero-fills the rest
  * as bss, so a large static can push the image past that window (see
  * PORTING.md). The cost is that a resolved path longer than HASHPATH (a deep
  * PATH entry) is not cached and gets walked again each lookup, a quiet miss on
