@@ -2,9 +2,15 @@
 
 jsh runs on operating systems that are far from POSIX. All of the shell lives
 in `jsh.c`, which names no operating system; everything that touches the system
-goes through a small seam declared in `port.h`. A port is one file,
-`plat-<plat>.c`, that implements the seam, plus a short block of build
-variables. The notes at the end record what each port taught us.
+goes through a small seam declared in `port.h`. A platform's implementation of
+the seam is one file, `plat-<plat>.c`, plus a short block of build variables.
+The notes at the end record what each platform taught us.
+
+A note on terms. A *platform* is a target system: POSIX, Win32, DOS. Its
+implementation of the seam is a *plat file*, `plat-<plat>.c`. The seam itself,
+`port.h` with its `port_*` functions and `PORT_*` macros, is the *port layer*.
+To *port* jsh is to write a new plat file against that layer. So the tree has
+one port layer and several plat files, one per platform.
 
 ## How a build is put together
 
