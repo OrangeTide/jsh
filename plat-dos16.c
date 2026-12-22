@@ -24,8 +24,8 @@
  * cooked reader treats a stray CR as end of line, so a CRLF script redirected
  * in with `jsh < script` is read correctly either way.
  *
- * Not yet built against a real DOS image; the seam is implemented but unproven
- * under DOS, like plat-jos.c. It compiles clean with ia16-elf-gcc.
+ * Built with ia16-elf-gcc and run under dosbox by `make test-dos16`
+ * (test-dos16.sh), the real-mode counterpart of the 32-bit DOS smoke test.
  */
 
 #include "port.h"
