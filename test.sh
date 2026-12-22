@@ -334,6 +334,15 @@ EOF
 done' 'n=1
 n=2'
 
+# exec: with a command it replaces the shell (so nothing after runs); bare exec
+# is a no-op; exec with only a redirection applies it to the shell for good.
+check 'exec replaces' 'exec echo gone
+echo after' 'gone'
+check 'exec bare noop' 'exec
+echo still' 'still'
+check 'exec perm redir' 'exec > /dev/null
+echo hidden' ''
+
 # Multi-line compound commands: the reader pulls continuation lines while a
 # compound is open, so for/while/if/case/funcdef may span several lines.
 check 'multiline for' 'for i in a b c

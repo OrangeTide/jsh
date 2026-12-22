@@ -88,8 +88,8 @@
  * - Functions (NAME() { list; })
  * - Built-ins: cd, pwd, export, unset, set, true, false, :, break, continue,
  *   return, local, which, type, hash, command, getopts, shift, read, printf,
- *   echo, test (and its [ spelling), alias, unalias, path, eval, . (dot) (and
- *   kill where the platform supports it)
+ *   echo, test (and its [ spelling), alias, unalias, path, eval, . (dot), exec
+ *   (and kill where the platform supports it)
  * - export NAME[=value] to pass a variable to child processes
  * - Comments (# to end of line) in command position
  * - && / || short-circuit lists
@@ -142,12 +142,11 @@
  *     for the call's arguments and a local-variable frame per call
  * [x] variables, both global and local (the `local` built-in declares names in
  *     the current function frame)
- * [ ] remaining built-ins: exec
- *     (cd, pwd, export, unset, set, which, type, hash, command, getopts, shift,
- *     read, printf, echo, test/[, alias, unalias, path, eval, . (dot), break,
- *     continue, return, local, true, false and : are done; kill is a built-in
- *     only where the platform defines PORT_HAVE_KILL, otherwise it resolves as
- *     an external command)
+ * [x] built-ins: cd, pwd, export, unset, set, which, type, hash, command,
+ *     getopts, shift, read, printf, echo, test/[, alias, unalias, path, eval,
+ *     . (dot), exec, break, continue, return, local, true, false and : are
+ *     done; kill is a built-in only where the platform defines PORT_HAVE_KILL,
+ *     otherwise it resolves as an external command
  *
  * References
  * ----------
@@ -365,6 +364,7 @@ enum builtin {
     B_SET,
     B_EVAL,
     B_DOT,
+    B_EXEC,
     B_TRUE,
     B_FALSE,
     B_COLON,
@@ -433,6 +433,7 @@ static port_handle spawn(char *argv[], int forked_flag);
 #else
 static port_handle spawn_stage(struct node *stage, const int base[3]);
 #endif
+static void do_exec(char **argv);
 static int execute_tree(struct node *n, int forked_flag);
 static void set_pwd(const char *target);
 static void import_environ(void);
@@ -472,11 +473,8 @@ static const char * const builtin_list[] = {
     [B_KILL] = "kill",
 #endif
     [B_SET] = "set",
-    [B_EVAL] = "eval", [B_DOT] = ".",
+    [B_EVAL] = "eval", [B_DOT] = ".", [B_EXEC] = "exec",
     [B_TRUE] = "true", [B_FALSE] = "false", [B_COLON] = ":",
-/* Not yet implemented:
- * [B_EXEC] = "exec",
- */
 };
 /*
  * Aliases: a fixed table of name -> replacement text, persistent across input
@@ -4782,6 +4780,18 @@ try_builtin(char *argv[])
     case B_DOT: /* . file: read and run a file in the current shell */
         last_status = do_source(argv);
         break;
+    case B_EXEC: /* exec [command ...]: replace the shell with command */
+        /*
+         * With a command, hand the shell over to it: it never returns on a fork
+         * platform, and a spawn platform runs it and exits with its status. With
+         * no command, exec does nothing here; a redirection-only exec is applied
+         * permanently by the N_REDIR executor before this runs.
+         */
+        if (argv[1] != NULL)
+            do_exec(argv + 1);
+        else
+            last_status = 0;
+        break;
     case B_COMMAND:
         /* `command NAME ...` is intercepted before here, in execute_tree, which
          * strips the word and runs the rest with no function lookup. Reaching
@@ -4843,6 +4853,52 @@ flush_before_spawn(void)
 {
     fflush(stdout);
     fflush(stderr);
+}
+#endif
+
+/*
+ * do_exec - the command form of exec: hand the shell over to argv. With fork
+ * the shell execs in place and returns only if that fails. Without fork there
+ * is no process replacement, so the command is spawned and the shell exits with
+ * its status, which matches the common use (exec as a script's last command).
+ * On a failed exec a non-interactive shell exits with 127; an interactive one
+ * reports the error and stays.
+ */
+#ifdef PORT_HAVE_FORK
+static void
+do_exec(char **argv)
+{
+    char **env = build_env();
+
+    fflush(NULL);
+    port_child_exec(argv, env);		/* returns only on failure */
+    perror(argv[0]);
+    free_env(env);
+    last_status = 127;
+    if (!terminal_mode)
+        last_line = 1;
+}
+#else
+static void
+do_exec(char **argv)
+{
+    int fds[3] = { 0, 1, 2 };		/* inherit the shell's current fds */
+    char **env = build_env();
+    port_handle h;
+    int ws = 0;
+
+    flush_before_spawn();
+    h = port_spawn(argv, fds, env);
+    free_env(env);
+    if (h <= 0) {
+        perror(argv[0]);
+        last_status = 127;
+    } else {
+        port_wait(h, &ws);
+        last_status = port_ws_exited(ws)
+            ? port_ws_code(ws) : 128 + port_ws_termsig(ws);
+    }
+    last_line = 1;			/* the shell has handed off; exit */
 }
 #endif
 
@@ -5215,6 +5271,74 @@ loop_ctl_stop(void)
 }
 
 /*
+ * is_bare_exec - true if n is a redirect chain whose command is "exec" with no
+ * command of its own, as in "exec > log". Such an exec applies its redirections
+ * to the shell permanently rather than to one command.
+ */
+static int
+is_bare_exec(struct node *n)
+{
+    while (n && n->type == N_REDIR)
+        n = n->redir.cmd;
+    return n && n->type == N_CMD && n->cmd.argc == 1 &&
+        n->cmd.argv[0] && strcmp(n->cmd.argv[0], "exec") == 0;
+}
+
+/*
+ * exec_apply_permanent - apply the redirections of a bare exec to the shell
+ * itself, so they stay in effect for the rest of the input. Returns 0, or 127
+ * on an error already reported.
+ */
+#if defined(PORT_SELF_FD_REBIND) && !defined(PORT_CAPTURE_STREAM)
+static int
+exec_apply_permanent(struct node *n)
+{
+    while (n && n->type == N_REDIR) {
+        if (do_redir(n))	/* dup2 onto the target, with no restore */
+            return 127;
+        n = n->redir.cmd;
+    }
+    return 0;
+}
+#elif defined(PORT_CAPTURE_STREAM)
+static int
+exec_apply_permanent(struct node *n)
+{
+    /* No dup2: only '> file' / '>> file' to stdout, by swapping the jout stream
+     * permanently. Other targets have no stream to retarget here. */
+    while (n && n->type == N_REDIR) {
+        if ((n->redir.rtype == T_GREAT || n->redir.rtype == T_DGREAT) &&
+            (n->redir.fd < 0 || n->redir.fd == STDOUT_FILENO)) {
+            FILE *f = fopen(n->redir.file,
+                            n->redir.rtype == T_DGREAT ? "a" : "w");
+
+            if (f == NULL) {
+                perror(n->redir.file);
+                return 127;
+            }
+            if (jout != stdout)
+                fclose(jout);
+            jout = f;
+        } else {
+            fprintf(stderr,
+                    "jsh: only '> file' exec redirection works here\n");
+            return 127;
+        }
+        n = n->redir.cmd;
+    }
+    return 0;
+}
+#else
+static int
+exec_apply_permanent(struct node *n)
+{
+    (void)n;
+    fprintf(stderr, "jsh: exec redirection not supported on this platform\n");
+    return 127;
+}
+#endif
+
+/*
  * execute_tree - walks the AST, processing elements.
  *
  * forked_flag is set if we have fork()'d inside an N_REDIR, this prevents the
@@ -5560,6 +5684,10 @@ execute_tree(struct node *n, int forked_flag)
         /* Flush pending builtin output before a redirect rebinds fd 1 (or swaps
          * jout), so earlier output lands on the real stdout, not the target. */
         fflush(jout);
+        /* "exec > file" with no command applies the redirect to the shell for
+         * good, rather than to one command: do that and stop. */
+        if (is_bare_exec(n))
+            return last_status = exec_apply_permanent(n);
 #ifdef PORT_HAVE_FORK
         if (!forked_flag && is_special_builtin(n)) {
             /* a builtin runs in the shell: save the fd, redirect, run, restore */

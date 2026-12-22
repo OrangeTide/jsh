@@ -427,6 +427,18 @@ and run its commands in the current shell, so its variables and function
 definitions persist. The file sees the caller's positional parameters
 unchanged.
 .TP
+.BI exec " [command ...]"
+Replace the shell with
+.IR command .
+On a platform with
+.BR fork (2)
+the shell execs the command in place; without one the command is run and the
+shell exits with its status. A failed exec makes a non-interactive shell exit
+with status 127. With no command, a redirection on
+.B exec
+is applied to the shell for the rest of its input, as in
+.BR "exec > file" .
+.TP
 .BR true ", " false ", " :
 Set the exit status without running a program:
 .B true
@@ -472,11 +484,9 @@ echo $((2 + 3 * 4))
 .fi
 .SH LIMITATIONS
 .B jsh
-does not implement command-line filename globbing, backquote
+does not implement command-line filename globbing or backquote
 .RB \(lq "`cmd`" \(rq
-substitution, or the
-.B exec
-built-in. Use
+substitution. Use
 .B $(cmd)
 in place of backquotes.
 .PP

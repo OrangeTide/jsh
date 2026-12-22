@@ -2,6 +2,10 @@ NEWS -- user-visible changes in jsh
 
 Unreleased
 
+- Added the exec builtin. With a command it replaces the shell: on a platform
+  with fork it execs in place, and without one it runs the command and exits
+  with its status. With no command, a redirection on exec is applied to the
+  shell for the rest of its input, as in "exec > file".
 - Here-documents (<<WORD) now work. The body, read from the lines up to a line
   equal to WORD, is fed to the command's standard input. It undergoes $
   expansion like a double-quoted string unless the delimiter is quoted
