@@ -22,12 +22,19 @@
     under wasmtime.</p>
     <p>WASI has no way to start another program, so this is a builtins-only
     shell: the parser, variables, arithmetic, control flow, functions, command
-    substitution and redirection all work, but an external command like
-    <code>ls</code> reports <code>not found</code>. Each run feeds the whole
-    script to a fresh shell on standard input.</p>
+    substitution, redirection, <code>eval</code> and the <code>.</code> (dot)
+    builtin all work, but an external command like <code>ls</code> reports
+    <code>not found</code>. Each run feeds the whole script to a fresh shell on
+    standard input.</p>
     <p>A compound command such as <code>for</code> or <code>if</code> may span
     several lines, or sit on one line with <code>;</code> separating its parts.
-    See the control-flow example.</p>
+    <code>eval</code> runs a string it builds, and <code>.</code> reads a file
+    and runs it in the current shell, so a file written with <code>&gt;</code>
+    can be read back by sourcing it. See the examples.</p>
+    <p>A few features need a real terminal or operating system and so are not
+    shown here: here-documents and <code>exec</code> (which both hand off to an
+    external program), the <code>PS1</code> and <code>PS2</code> prompts, and
+    running a script file or a <code>-c</code> string.</p>
 </div>
 
 <div class="toolbar">

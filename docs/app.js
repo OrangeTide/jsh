@@ -51,6 +51,30 @@ case jsh in
     *)  echo "nope" ;;
 esac
 `,
+    "eval": `# eval joins its arguments and runs them as shell input, in the
+# current shell. Quote with single quotes to defer expansion until eval runs.
+
+name=count
+eval "$name=0"          # build and run an assignment: count=0
+eval 'count=$((count + 1)); count=$((count + 1))'
+echo "count is $count"
+
+# eval is handy for running text you assembled at run time
+cmd='echo built at run time'
+eval "$cmd"
+`,
+    "source (.)": `# '.' (dot) reads a file and runs it in the CURRENT shell, so
+# its variables and functions stay defined afterward. Here the file is created
+# first with '>', then sourced -- a round trip entirely inside the sandbox.
+
+echo 'GREETING=hello' > lib.sh
+echo 'greet() { echo "$GREETING, $1"; }' >> lib.sh
+
+. lib.sh                # run lib.sh in this shell
+
+echo "GREETING is $GREETING"
+greet world
+`,
     "path builtin": `# the 'path' builtin edits PATH by whole entries, portably
 path set /usr/bin
 path add /usr/local/bin
