@@ -1,6 +1,6 @@
 NEWS -- user-visible changes in jsh
 
-Unreleased
+1.3.0 (2026-12-22)
 
 - The browser demo's /bin now follows cd. Its commands (ls, cat and the rest)
   resolve relative paths themselves, outside wasi-libc, so they had always acted
