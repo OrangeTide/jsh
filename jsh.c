@@ -167,7 +167,7 @@
 /* The single source of truth for the version. The @version tag marks the line
  * for the Makefile, which pulls the number out with sed; the shell itself
  * prints it for `jsh --version`. */
-#define JSH_VERSION "1.3.0"	/* @version */
+#define JSH_VERSION "1.4.0"	/* @version */
 
 #include "port.h"
 

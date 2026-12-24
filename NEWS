@@ -1,6 +1,6 @@
 NEWS -- user-visible changes in jsh
 
-Unreleased
+1.4.0 (2026-12-24)
 
 - Added cmd/, an optional coreutils-like utility suite to give a jsh system
   something to run: one C file per utility (echo, cat, pwd, env, true, false,
