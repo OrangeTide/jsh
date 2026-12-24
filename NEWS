@@ -1,6 +1,6 @@
 NEWS -- user-visible changes in jsh
 
-Unreleased
+1.5.0 (2026-12-24)
 
 - The cmd suite now also cross-builds for WASI ("make cmd-wasi"), making each
   utility a standalone .wasm, with a smoke test under wasmtime ("make
