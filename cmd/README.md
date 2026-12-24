@@ -69,6 +69,7 @@ the binaries in `cmd/<plat>/`:
 ```
 make cmd-win32     # mingw-w64, runs under wine
 make cmd-dos       # Open Watcom (needs WATCOM set), runs under dosbox
+make cmd-wasi      # wasi-sdk clang (needs WASI_SDK), runs under wasmtime
 ```
 
 A cross build links `plat-<plat>.c` (the shell's own plat file) with
@@ -76,9 +77,17 @@ A cross build links `plat-<plat>.c` (the shell's own plat file) with
 `port_opendir`/`port_readdir`, which the shell enables only where it globs
 (`PORT_HAVE_GLOB`); the Win32 and DOS shells do not, so each plat file carries
 the reader in a `#ifdef PORT_HAVE_GLOB` block that is inert for the shell, and
-the cmd build turns the flag on. The directory reader is the one place the
-utilities reach back into the shell's seam for something its default build left
-out; everything else they need beyond `port.h` is in `portx.h`.
+the cmd build turns the flag on. The WASI shell already globs, so there the flag
+is simply redundant. The directory reader is the one place the utilities reach
+back into the shell's seam for something its default build left out; everything
+else they need beyond `port.h` is in `portx.h`.
+
+The WASI build makes each utility a standalone `.wasm`, so a WASI image or a
+hobby OS can stage the suite as its `/bin` (point `CMDDIR` there with
+`make install-cmd`). The browser demo in `docs/` does not use these; it keeps
+its own small JavaScript `/bin`, because its builtins-only shell cannot spawn an
+external program. On WASI, which exposes no permission bits, `stat` and `ls -l`
+report a mode of zero, as `portx.h` allows for a platform without permissions.
 
 ## Testing
 

@@ -139,11 +139,14 @@ cmd/%: cmd/%.c $(CMD_LIB) $(CMD_PLATX) $(CMD_HDR) $(HDR) plat-posix.c
 # Cross-build the whole suite for platform $*: each utility linked with that
 # platform's plat file, its extension plat cmd/platx-<plat>.c, and the shared
 # lib. The utilities need the directory reader (for ls), so the cmd build adds
-# PORT_HAVE_GLOB even where the shell build for that platform does not; the plat
-# file's reader is compiled in only for this build. Outputs land in cmd/<plat>/.
+# PORT_HAVE_GLOB even where the shell build for that platform does not (win32,
+# dos); the plat file's reader is compiled in only for this build. Where the
+# shell build already globs (wasi) the flag is simply redundant. Outputs land
+# in cmd/<plat>/: make cmd-win32, make cmd-dos, make cmd-wasi.
 CMDEXT_win32 = .exe
 CMDEXT_dos   = .exe
 CMDEXT_dos16 = .exe
+CMDEXT_wasi  = .wasm
 
 cmd-%: $(CMD_LIB) $(CMD_HDR) cmd/platx-%.c $(HDR) plat-%.c
 	@mkdir -p cmd/$*
@@ -234,7 +237,7 @@ uninstall-cmd:
 clean:
 	rm -f $(OUT_posix) $(OUT_win32) $(OUT_jos) $(OUT_skjegg) $(OUT_dos) \
 	      $(OUT_dos16) $(OUT_wasi) $(DISTNAME).tar.gz $(CMD_BINS)
-	rm -rf cmd/win32 cmd/dos cmd/dos16
+	rm -rf cmd/win32 cmd/dos cmd/dos16 cmd/wasi
 
 .PHONY: all cmd test test-cmd-win32 test-cmd-dos demo version release-check \
         dist install uninstall install-cmd uninstall-cmd clean
