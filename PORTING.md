@@ -145,6 +145,22 @@ A plat file defines only the functions its model uses. The spawn-model files
 need not define `port_fork`/`port_child_*`/`port_waitpid`, and a self-rebind
 platform need not define `port_cmdsub_out`.
 
+## The extension seam for the cmd suite
+
+The optional `cmd/` utilities (a small `ls`, `cat`, and so on) reach the system
+the same way, mostly through this seam. The few primitives they need that the
+shell never does (create a directory, rename a file, remove a directory, a
+richer file stat, a sleep) live in a second small seam of their own,
+`cmd/portx.h`, implemented per platform by one `cmd/platx-<plat>.c` built
+alongside that platform's `plat-<plat>.c`. Keeping it separate means the shell's
+`port.h` and plat files stay untouched as the suite grows: a platform that
+already has a plat file gains the utilities by writing that one platx file. One
+thing crosses back into this seam: `ls` needs the directory reader
+(`port_opendir`/`port_readdir`), which the shell compiles only under
+`PORT_HAVE_GLOB`, so the Win32 and DOS plat files carry the reader in a
+`#ifdef PORT_HAVE_GLOB` block that is inert for the shell and the cmd build
+turns on. `cmd/README.md` is the full account.
+
 ## Required C library subset
 
 `jsh.c` uses only this much of the standard C library. A platform must provide
