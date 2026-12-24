@@ -165,6 +165,14 @@ port-%: $(SRC) plat-%.c $(HDR)
 test-%: port-%
 	./$(TEST_$*)
 
+# Build and smoke-test the cmd suite for a cross platform. These run the
+# utilities themselves (not the shell), so they are separate from test-<plat>.
+test-cmd-win32: cmd-win32
+	./test-cmd-win32.sh
+
+test-cmd-dos: cmd-dos
+	./test-cmd-dos.sh
+
 # Convenience aliases for the host.
 test: test-posix
 
@@ -228,5 +236,5 @@ clean:
 	      $(OUT_dos16) $(OUT_wasi) $(DISTNAME).tar.gz $(CMD_BINS)
 	rm -rf cmd/win32 cmd/dos cmd/dos16
 
-.PHONY: all cmd test demo version release-check dist install uninstall \
-        install-cmd uninstall-cmd clean
+.PHONY: all cmd test test-cmd-win32 test-cmd-dos demo version release-check \
+        dist install uninstall install-cmd uninstall-cmd clean

@@ -80,6 +80,26 @@ the cmd build turns the flag on. The directory reader is the one place the
 utilities reach back into the shell's seam for something its default build left
 out; everything else they need beyond `port.h` is in `portx.h`.
 
+## Testing
+
+The host suite is exercised by `make test` through the shell's own cases. The
+two cross builds have their own smoke tests, which run the utilities themselves
+rather than the shell:
+
+```
+make test-cmd-win32     # builds cmd-win32, runs it under wine
+make test-cmd-dos       # builds cmd-dos, runs it under dosbox
+```
+
+Each drives the whole suite against fixed inputs and checks the output and the
+filesystem effects: the byte and line counts, cut and head and tail, the
+directory reader (`ls`), `stat`, and the extension-seam mutators (`mkdir`, `mv`,
+`cp`, `rm`, `rmdir`, `sleep`). They skip cleanly when the toolchain or the
+emulator is missing. The DOS test works around two dosbox COMMAND.COM quirks:
+it runs the utilities by bare name because a typed `name.exe` is mis-tokenized,
+and it copies `echo`, `mkdir` and `rmdir` under non-clashing names because those
+are COMMAND.COM builtins that would otherwise shadow the externals.
+
 Installing them is opt-in and separate from the shell, so `make install` never
 puts a second `ls` or `cat` on a hosted system:
 
