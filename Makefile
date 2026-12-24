@@ -176,6 +176,9 @@ test-cmd-win32: cmd-win32
 test-cmd-dos: cmd-dos
 	./test-cmd-dos.sh
 
+test-cmd-wasi: cmd-wasi
+	./test-cmd-wasi.sh
+
 # Convenience aliases for the host.
 test: test-posix
 
@@ -239,5 +242,5 @@ clean:
 	      $(OUT_dos16) $(OUT_wasi) $(DISTNAME).tar.gz $(CMD_BINS)
 	rm -rf cmd/win32 cmd/dos cmd/dos16 cmd/wasi
 
-.PHONY: all cmd test test-cmd-win32 test-cmd-dos demo version release-check \
-        dist install uninstall install-cmd uninstall-cmd clean
+.PHONY: all cmd test test-cmd-win32 test-cmd-dos test-cmd-wasi demo version \
+        release-check dist install uninstall install-cmd uninstall-cmd clean

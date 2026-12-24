@@ -92,12 +92,13 @@ report a mode of zero, as `portx.h` allows for a platform without permissions.
 ## Testing
 
 The host suite is exercised by `make test` through the shell's own cases. The
-two cross builds have their own smoke tests, which run the utilities themselves
+cross builds have their own smoke tests, which run the utilities themselves
 rather than the shell:
 
 ```
 make test-cmd-win32     # builds cmd-win32, runs it under wine
 make test-cmd-dos       # builds cmd-dos, runs it under dosbox
+make test-cmd-wasi      # builds cmd-wasi, runs it under wasmtime
 ```
 
 Each drives the whole suite against fixed inputs and checks the output and the
