@@ -1,5 +1,29 @@
 NEWS -- user-visible changes in jsh
 
+Unreleased
+
+- Added cmd/, an optional coreutils-like utility suite to give a jsh system
+  something to run: one C file per utility (echo, cat, pwd, env, true, false,
+  ls, rm, mkdir, mv, cp, rmdir, wc, head, tail, cut, stat, sleep). They are
+  optional and not part of the shell; jsh builds and runs without them. "make
+  cmd" builds them for the host.
+- The suite reuses the shell's seam. Most of what a utility needs is already in
+  port.h, so it calls those port_* functions directly; the small remainder the
+  shell itself never needs (create a directory, rename, remove a directory, a
+  richer file stat, sleep) lives in a separate extension seam, cmd/portx.h, with
+  one cmd/platx-<plat>.c per platform. Bringing the suite to a platform is thus
+  the plat-<plat>.c the shell already needs plus a small platx file.
+- Installing the utilities is opt-in and separate from the shell. "make install"
+  puts only jsh on the system, so a hosted system is never blanketed with a
+  second ls or cat; "make install-cmd" installs the suite into its own directory
+  (CMDDIR, default $(PREFIX)/libexec/jsh), off the default PATH. A hobby OS or
+  the WASI image can point CMDDIR straight at its own /bin.
+- The suite cross-builds for Win32 and DOS ("make cmd-win32", "make cmd-dos"),
+  with smoke tests under wine and dosbox ("make test-cmd-win32" and
+  "make test-cmd-dos"). ls needs the directory reader, which the Win32 and DOS
+  shell builds do not enable, so each plat file carries it in a block that is
+  inert for the shell and the cmd build turns on.
+
 1.3.0 (2026-12-22)
 
 - The browser demo's /bin now follows cd. Its commands (ls, cat and the rest)
