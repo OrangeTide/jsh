@@ -1,5 +1,14 @@
 NEWS -- user-visible changes in jsh
 
+Unreleased
+
+- The cmd suite now also cross-builds for WASI ("make cmd-wasi"), making each
+  utility a standalone .wasm, with a smoke test under wasmtime ("make
+  test-cmd-wasi"). A WASI image can stage the suite as its /bin by pointing
+  CMDDIR there. The browser demo keeps its own JavaScript /bin, since its
+  builtins-only shell cannot spawn an external program. WASI exposes no
+  permission bits, so stat and ls -l report a mode of zero there.
+
 1.4.0 (2026-12-24)
 
 - Added cmd/, an optional coreutils-like utility suite to give a jsh system
