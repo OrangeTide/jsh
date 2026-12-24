@@ -11,6 +11,7 @@ main(int argc, char **argv)
     const char *prog = cmd_basename(argv[0]);
     int in, out, rc = 0;
 
+    port_init();
     if (argc != 3) {
         cmd_warn(prog, "usage: cp src dst", NULL);
         return 2;

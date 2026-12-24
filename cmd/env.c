@@ -6,11 +6,13 @@
 int
 main(int argc, char **argv)
 {
-    char **e = port_environ();
+    char **e;
     int i;
 
+    port_init();
     (void)argc;
     (void)argv;
+    e = port_environ();
     if (e == NULL)
         return 0;
     for (i = 0; e[i] != NULL; i++) {

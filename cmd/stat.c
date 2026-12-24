@@ -26,6 +26,7 @@ main(int argc, char **argv)
     const char *prog = cmd_basename(argv[0]);
     int i, rc = 0;
 
+    port_init();
     if (argc < 2) {
         cmd_warn(prog, "usage: stat file...", NULL);
         return 2;

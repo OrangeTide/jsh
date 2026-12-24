@@ -60,6 +60,7 @@ main(int argc, char **argv)
     int c, rc = 0, files, first = 1;
     struct cmd_in in;
 
+    port_init();
     while ((c = xgetopt(argc, argv, "n:")) != -1) {
         switch (c) {
         case 'n':

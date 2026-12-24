@@ -60,6 +60,7 @@ main(int argc, char **argv)
     const char *prog = cmd_basename(argv[0]);
     int c, all = 0, longfmt = 0, rc = 0;
 
+    port_init();
     while ((c = xgetopt(argc, argv, "al")) != -1) {
         switch (c) {
         case 'a':

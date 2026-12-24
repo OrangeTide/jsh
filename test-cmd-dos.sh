@@ -91,8 +91,11 @@ EOF
 
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy dosbox -conf "$conf" -exit >/dev/null 2>&1
 
+# The utilities call port_init() at startup, which puts the standard descriptors
+# in binary mode, so their output is byte-clean (plain \n, no \r) and the files
+# compare directly against the expected text.
 pass=0; fail=0
-out() { tr -d '\r' < "$run/$1" 2>/dev/null; }
+out() { cat "$run/$1" 2>/dev/null; }
 
 eq() { # name expected file
     got=$(out "$3")

@@ -128,11 +128,20 @@ directory removal is the utilities' own. `libcmd` renders a mode string
 ("drwxr-xr-x") and a UTC "YYYY-MM-DD HH:MM" time from a `portx_stat`, so both
 utilities format the same way with no locale or timezone.
 
+## Startup
+
+Each utility calls `port_init()` first thing in `main`, exactly as the shell
+does. On a host where the standard descriptors start in text mode (Win32, DOS),
+this puts them in binary mode, so a utility's output is byte-clean (plain `\n`,
+no `\r`) and matches a Unix build. It is a no-op where the libc is already byte
+clean. The two pure-status utilities, `true` and `false`, do no I/O and skip it.
+
 ## Adding more
 
 A new utility that needs a primitive neither seam has adds it to `portx.h` and
 each `platx-*.c`, and the shell and its plat files stay untouched. That is the
-point of the split: the suite grows without ever touching jsh.
+point of the split: the suite grows without ever touching jsh. A new utility
+calls `port_init()` first, like the rest.
 
 ## Limits
 

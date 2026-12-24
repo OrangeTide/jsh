@@ -31,8 +31,9 @@ printf 'one:two:three\n' > fields.txt
 export WINEDEBUG=-all
 pass=0; fail=0
 
-# The standard descriptors are not forced to binary mode in a bare utility, so
-# wine translates \n to \r\n on the way out; strip the \r before comparing.
+# The utilities call port_init() at startup, which puts the standard descriptors
+# in binary mode, so their output is byte-clean (plain \n, no \r) and compares
+# directly against the expected text.
 eq() { # name expected actual
     if [ "$2" = "$3" ]; then
         pass=$((pass + 1))
@@ -65,32 +66,32 @@ rc() { # name want-status actual-status
 }
 
 # --- output-producing utilities ---
-eq 'echo'     'hello world'          "$(wine "$B/echo.exe" hello world 2>/dev/null | tr -d '\r')"
+eq 'echo'     'hello world'          "$(wine "$B/echo.exe" hello world 2>/dev/null)"
 eq 'cat'      'alpha beta
 gamma
-delta epsilon zeta'                   "$(wine "$B/cat.exe" data.txt 2>/dev/null | tr -d '\r')"
-eq 'wc -l'    '      3'              "$(wine "$B/wc.exe" -l < data.txt 2>/dev/null | tr -d '\r')"
-eq 'wc -w'    '      6'              "$(wine "$B/wc.exe" -w < data.txt 2>/dev/null | tr -d '\r')"
-eq 'wc -c'    '     36'             "$(wine "$B/wc.exe" -c < data.txt 2>/dev/null | tr -d '\r')"
+delta epsilon zeta'                   "$(wine "$B/cat.exe" data.txt 2>/dev/null)"
+eq 'wc -l'    '      3'              "$(wine "$B/wc.exe" -l < data.txt 2>/dev/null)"
+eq 'wc -w'    '      6'              "$(wine "$B/wc.exe" -w < data.txt 2>/dev/null)"
+eq 'wc -c'    '     36'             "$(wine "$B/wc.exe" -c < data.txt 2>/dev/null)"
 eq 'head -n 2' 'alpha beta
-gamma'                                "$(wine "$B/head.exe" -n 2 data.txt 2>/dev/null | tr -d '\r')"
-eq 'tail -n 1' 'delta epsilon zeta'  "$(wine "$B/tail.exe" -n 1 data.txt 2>/dev/null | tr -d '\r')"
-eq 'cut -f'   'two'                  "$(wine "$B/cut.exe" -d: -f2 fields.txt 2>/dev/null | tr -d '\r')"
-eq 'cut -c'   'one'                  "$(wine "$B/cut.exe" -c1-3 fields.txt 2>/dev/null | tr -d '\r')"
+gamma'                                "$(wine "$B/head.exe" -n 2 data.txt 2>/dev/null)"
+eq 'tail -n 1' 'delta epsilon zeta'  "$(wine "$B/tail.exe" -n 1 data.txt 2>/dev/null)"
+eq 'cut -f'   'two'                  "$(wine "$B/cut.exe" -d: -f2 fields.txt 2>/dev/null)"
+eq 'cut -c'   'one'                  "$(wine "$B/cut.exe" -c1-3 fields.txt 2>/dev/null)"
 
 # stat reports type and size the same way on every platform; the permission
 # bits differ by OS, so match only the stable parts.
-st=$(wine "$B/stat.exe" data.txt 2>/dev/null | tr -d '\r')
+st=$(wine "$B/stat.exe" data.txt 2>/dev/null)
 has 'stat type' 'regular file' "$st"
 has 'stat size' '36 bytes'     "$st"
 
 # pwd just has to name a directory.
-pwd_out=$(wine "$B/pwd.exe" 2>/dev/null | tr -d '\r')
+pwd_out=$(wine "$B/pwd.exe" 2>/dev/null)
 [ -n "$pwd_out" ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo 'FAIL: pwd empty'; }
 
 # env must carry a variable set in the environment handed to the process.
 has 'env' 'markvalue' \
-    "$(MARK=markvalue wine "$B/env.exe" 2>/dev/null | tr -d '\r')"
+    "$(MARK=markvalue wine "$B/env.exe" 2>/dev/null)"
 
 # --- exit status ---
 rc 'true'  0 "$(status wine "$B/true.exe")"
@@ -100,7 +101,7 @@ rc 'sleep' 0 "$(status wine "$B/sleep.exe" 1)"
 # --- the directory reader (ls) ---
 mkdir ldir; : > ldir/aaa; : > ldir/bbb
 eq 'ls' 'aaa
-bbb' "$(wine "$B/ls.exe" ldir 2>/dev/null | tr -d '\r' | grep -v '^\.' | sort)"
+bbb' "$(wine "$B/ls.exe" ldir 2>/dev/null | grep -v '^\.' | sort)"
 
 # --- filesystem effects (portx seam) ---
 wine "$B/mkdir.exe" nd >/dev/null 2>&1

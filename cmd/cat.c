@@ -10,6 +10,7 @@ main(int argc, char **argv)
     const char *prog = cmd_basename(argv[0]);
     int i, rc = 0;
 
+    port_init();
     if (argc < 2)
         return cmd_copy(STDIN_FILENO, STDOUT_FILENO) < 0 ? 1 : 0;
     for (i = 1; i < argc; i++) {

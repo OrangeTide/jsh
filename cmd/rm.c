@@ -11,6 +11,7 @@ main(int argc, char **argv)
     const char *prog = cmd_basename(argv[0]);
     int c, force = 0, rc = 0;
 
+    port_init();
     while ((c = xgetopt(argc, argv, "f")) != -1) {
         switch (c) {
         case 'f':

@@ -65,6 +65,7 @@ main(int argc, char **argv)
     int c, wl = 0, ww = 0, wc = 0, rc = 0, files;
     struct cmd_in in;
 
+    port_init();
     while ((c = xgetopt(argc, argv, "lwc")) != -1) {
         switch (c) {
         case 'l': wl = 1; break;

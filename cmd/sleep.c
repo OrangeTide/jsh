@@ -11,6 +11,7 @@ main(int argc, char **argv)
     char *end;
     long secs;
 
+    port_init();
     if (argc != 2) {
         cmd_warn(prog, "usage: sleep seconds", NULL);
         return 2;

@@ -9,6 +9,7 @@ main(int argc, char **argv)
 {
     int i = 1, nflag = 0;
 
+    port_init();
     if (i < argc && strcmp(argv[i], "-n") == 0) {
         nflag = 1;
         i++;

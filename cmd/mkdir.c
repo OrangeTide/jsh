@@ -2,6 +2,7 @@
 
 #include "libcmd.h"
 #include "portx.h"
+#include "port.h"
 
 int
 main(int argc, char **argv)
@@ -9,6 +10,7 @@ main(int argc, char **argv)
     const char *prog = cmd_basename(argv[0]);
     int i, rc = 0;
 
+    port_init();
     if (argc < 2) {
         cmd_warn(prog, "usage: mkdir dir...", NULL);
         return 2;

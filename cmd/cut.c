@@ -143,6 +143,7 @@ main(int argc, char **argv)
     int c, rc = 0, files;
     struct cmd_in in;
 
+    port_init();
     while ((c = xgetopt(argc, argv, "c:d:f:")) != -1) {
         switch (c) {
         case 'd':
