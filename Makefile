@@ -110,7 +110,12 @@ VERSION := $(shell sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' 
 DISTFILES = jsh.c port.h plat-posix.c plat-jos.c plat-skjegg.c plat-win32.c \
             plat-dos.c plat-dos16.c plat-wasi.c Makefile README.md PORTING.md \
             NEWS jsh.1 test.sh test-win32.sh test-dos.sh test-dos16.sh \
-            test-wasi.sh
+            test-wasi.sh test-cmd-win32.sh test-cmd-dos.sh test-cmd-wasi.sh
+# The cmd/ suite ships under its own subdirectory in the tarball: every source
+# and header (wildcards, so a new utility is picked up), its README and its
+# ignore file. The shell's own plat-*.c, already in DISTFILES, are what the
+# cmd cross builds link against, so no plat file is listed twice.
+CMDDISTFILES = $(wildcard cmd/*.c cmd/*.h) cmd/README.md cmd/.gitignore
 DISTNAME  = jsh-$(VERSION)
 
 # --- Optional utilities (cmd/): a small coreutils-like suite, one C file per
@@ -209,10 +214,11 @@ release-check:
 	fi; \
 	echo "release-check: v$$v ok"
 
-dist: $(DISTFILES)
+dist: $(DISTFILES) $(CMDDISTFILES)
 	rm -rf $(DISTNAME)
-	mkdir $(DISTNAME)
+	mkdir -p $(DISTNAME)/cmd
 	cp $(DISTFILES) $(DISTNAME)/
+	cp $(CMDDISTFILES) $(DISTNAME)/cmd/
 	tar czf $(DISTNAME).tar.gz $(DISTNAME)
 	rm -rf $(DISTNAME)
 
