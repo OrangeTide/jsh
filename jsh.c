@@ -482,6 +482,13 @@ static port_handle spawn(char *argv[], int forked_flag);
 #else
 static port_handle spawn_stage(struct node *stage, const int base[3]);
 #endif
+#ifdef PORT_BUILTIN_APPLETS
+/* The applet build (a no-fork platform with the cmd suite linked in) resolves a
+ * command the shell does not handle itself to an in-process utility. port_spawn
+ * runs it; this only tells the redirect path whether to route through the fd
+ * map rather than the jout capture stream. See cmd/applets.c. */
+extern int applet_exists(const char *name);
+#endif
 static void do_exec(char **argv);
 static int execute_tree(struct node *n, int forked_flag);
 static void set_pwd(const char *target);
@@ -6048,6 +6055,52 @@ execute_tree(struct node *n, int forked_flag)
                 redir_default_fd(n->redir.rtype) : n->redir.fd;
 
             (void)forked_flag;
+#ifdef PORT_BUILTIN_APPLETS
+            /*
+             * An in-process applet reads and writes real descriptors, not the
+             * jout stream, so a redirect wrapping one is applied by opening the
+             * targets into the fd map and letting port_spawn point the utility
+             * at them (cmd_fd_*), the same path a pipeline stage takes. This
+             * covers input redirects and non-stdout targets the jout retarget
+             * below cannot. A redirected builtin still falls through to jout.
+             */
+            {
+                struct node *inner = n;
+
+                while (inner != NULL && inner->type == N_REDIR)
+                    inner = inner->redir.cmd;
+                if (inner != NULL && inner->type == N_CMD &&
+                    inner->cmd.argv[0] != NULL &&
+                    lookup_builtin(inner->cmd.argv[0]) < 0 &&
+                    findfunc(inner->cmd.argv[0]) == NULL &&
+                    applet_exists(inner->cmd.argv[0])) {
+                    int fds[3] = { -1, -1, -1 };
+                    int openfds[3], nopen = 0, i, eargc, ws = 0;
+                    struct node *cmd;
+                    char **eargv, **env;
+                    port_handle h;
+
+                    cmd = apply_redirs_to_fds(n, fds, openfds, &nopen);
+                    if (cmd == NULL) {
+                        for (i = 0; i < nopen; i++)
+                            port_close(openfds[i]);
+                        return last_status = 127;
+                    }
+                    eargc = cmd->cmd.argc;
+                    eargv = expand_args(&eargc, cmd->cmd.argv);
+                    env = build_env();
+                    flush_before_spawn();
+                    h = port_spawn(eargv, fds, env);
+                    free_env(env);
+                    for (i = 0; i < nopen; i++)
+                        port_close(openfds[i]);
+                    if (h <= 0)
+                        return last_status = 127;
+                    port_wait(h, &ws);
+                    return update_last_status(h, ws);
+                }
+            }
+#endif
             if ((n->redir.rtype == T_GREAT || n->redir.rtype == T_DGREAT) &&
                 target == STDOUT_FILENO) {
                 FILE *save = jout;

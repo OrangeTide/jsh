@@ -5,6 +5,34 @@
 
 #include <stddef.h>     /* NULL, for the cmd_warn contract below */
 
+/*
+ * Redirectable standard descriptors, for the in-process applet build (jsh with
+ * the utilities linked in, where the platform cannot spawn). A utility names
+ * its ends through STDIN_FILENO / STDOUT_FILENO / STDERR_FILENO; normally those
+ * are 0, 1 and 2. When CMD_REDIRECTABLE_FDS is set the build redefines them to
+ * these variables instead, so the shell can point a utility at a pipe's
+ * temporary file or a redirect target by setting the variable before the call,
+ * without a dup2 the platform may not have. The utility sources are unchanged:
+ * they still read and write STDOUT_FILENO and the rest. Left unset (the normal
+ * build, and box.c), the macros keep their 0/1/2 meaning and these names do not
+ * exist.
+ */
+#ifdef CMD_REDIRECTABLE_FDS
+extern int cmd_fd_in, cmd_fd_out, cmd_fd_err;
+#ifdef STDIN_FILENO
+#undef STDIN_FILENO
+#endif
+#ifdef STDOUT_FILENO
+#undef STDOUT_FILENO
+#endif
+#ifdef STDERR_FILENO
+#undef STDERR_FILENO
+#endif
+#define STDIN_FILENO  cmd_fd_in
+#define STDOUT_FILENO cmd_fd_out
+#define STDERR_FILENO cmd_fd_err
+#endif
+
 /* The program's short name (the basename of argv[0]), for diagnostics. */
 const char *cmd_basename(const char *argv0);
 

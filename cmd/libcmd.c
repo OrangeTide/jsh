@@ -3,6 +3,12 @@
 #include "libcmd.h"
 #include "port.h"
 
+#ifdef CMD_REDIRECTABLE_FDS
+/* The standard descriptors the applet build retargets; see libcmd.h. They
+ * start at the usual 0/1/2 and the shell repoints them around each call. */
+int cmd_fd_in = 0, cmd_fd_out = 1, cmd_fd_err = 2;
+#endif
+
 const char *
 cmd_basename(const char *argv0)
 {
