@@ -99,7 +99,6 @@ main(int argc, char **argv)
     struct cmd_in in;
 
     port_init();
-    find = repl = NULL; global = 0;	/* reset for an in-process re-run */
     if (i >= argc) {
         cmd_warn(prog, "usage: sed s/find/replace/[g] [file...]", NULL);
         return 2;

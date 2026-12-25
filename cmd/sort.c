@@ -101,7 +101,6 @@ main(int argc, char **argv)
     long j;
 
     port_init();
-    opt_r = opt_n = opt_u = opt_f = 0;	/* reset for an in-process re-run */
     while ((c = xgetopt(argc, argv, "rnuf")) != -1) {
         switch (c) {
         case 'r': opt_r = 1; break;
@@ -143,6 +142,5 @@ main(int argc, char **argv)
     for (j = 0; j < nlines; j++)
         free(lines[j]);
     free(lines);
-    lines = NULL; nlines = caplines = 0;	/* leave no state for a re-run */
     return rc;
 }

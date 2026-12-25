@@ -111,7 +111,7 @@ DISTFILES = jsh.c port.h plat-posix.c plat-jos.c plat-skjegg.c plat-win32.c \
             plat-dos.c plat-dos16.c plat-wasi.c Makefile README.md PORTING.md \
             NEWS jsh.1 test.sh test-win32.sh test-dos.sh test-dos16.sh \
             test-wasi.sh test-cmd-posix.sh test-cmd-win32.sh test-cmd-dos.sh \
-            test-cmd-wasi.sh test-applets.sh
+            test-cmd-wasi.sh
 # The cmd/ suite ships under its own subdirectory in the tarball: every source
 # and header (wildcards, so a new utility is picked up), its README and its
 # ignore file. The shell's own plat-*.c, already in DISTFILES, are what the
@@ -230,39 +230,6 @@ demo: $(SRC) plat-wasi.c $(HDR) cmd/box.c $(CMD_LIB) cmd/platx-wasi.c $(CMD_HDR)
 	$(CC_wasi) $(CSTD) $(CFLAGS) -o docs/hello.wasm docs/hello.c
 	@echo "built docs/hello.wasm (a sample external program for the demo)"
 
-# Experimental: a single jsh-applets.wasm that runs the cmd suite in-process,
-# so a plain wasmtime (no host import, no second module) runs ls, cat, grep and
-# the rest. plat-wasi.c built with PORT_BUILTIN_APPLETS routes port_spawn to
-# cmd/applets.c, which calls a utility's main directly. The utilities are built
-# with -Dmain=<name>_main (so the names do not collide) and CMD_REDIRECTABLE_FDS
-# (so the shell can point their stdin/stdout at a pipe's temporary file without a
-# dup2 WASI lacks); jsh.c and plat-wasi.c are built without that macro, using the
-# real descriptors. See cmd/applets.c for what this model does and does not get
-# right across repeated calls. Run it with: make test-applets.
-APPLETOBJ = cmd/.appletobj
-
-port-wasi-applets: $(SRC) plat-wasi.c $(HDR) cmd/applets.c $(CMD_LIB) \
-                   cmd/platx-wasi.c $(CMD_HDR)
-	@mkdir -p $(APPLETOBJ)
-	@for u in $(BOX_CMDS); do \
-	    echo "  CC   $(APPLETOBJ)/$$u.o"; \
-	    $(CC_wasi) $(CSTD) $(CFLAGS) $(FLAGS_wasi) -DPORT_HAVE_GLOB \
-	        -DCMD_REDIRECTABLE_FDS -Dmain=$${u}_main -I. -c cmd/$$u.c \
-	        -o $(APPLETOBJ)/$$u.o || exit 1; \
-	done
-	@for s in cmd/applets.c cmd/libcmd.c cmd/xgetopt.c cmd/platx-wasi.c; do \
-	    o=$(APPLETOBJ)/`basename $$s .c`.o; \
-	    echo "  CC   $$o"; \
-	    $(CC_wasi) $(CSTD) $(CFLAGS) $(FLAGS_wasi) -DPORT_HAVE_GLOB \
-	        -DCMD_REDIRECTABLE_FDS -I. -c $$s -o $$o || exit 1; \
-	done
-	$(CC_wasi) $(CSTD) $(CFLAGS) $(FLAGS_wasi) -DPORT_BUILTIN_APPLETS -I. \
-	    -o jsh-applets.wasm $(SRC) plat-wasi.c $(APPLETOBJ)/*.o $(LIBS_wasi)
-	@echo "built jsh-applets.wasm (the cmd suite linked in-process)"
-
-test-applets: port-wasi-applets
-	./test-applets.sh
-
 version:
 	@echo $(VERSION)
 
@@ -312,10 +279,9 @@ uninstall-cmd:
 
 clean:
 	rm -f $(OUT_posix) $(OUT_win32) $(OUT_jos) $(OUT_skjegg) $(OUT_dos) \
-	      $(OUT_dos16) $(OUT_wasi) jsh-applets.wasm $(DISTNAME).tar.gz \
-	      $(CMD_BINS)
-	rm -rf cmd/win32 cmd/dos cmd/dos16 cmd/wasi $(BOXOBJ) $(APPLETOBJ)
+	      $(OUT_dos16) $(OUT_wasi) $(DISTNAME).tar.gz $(CMD_BINS)
+	rm -rf cmd/win32 cmd/dos cmd/dos16 cmd/wasi $(BOXOBJ)
 
 .PHONY: all cmd test test-cmd-posix test-cmd-win32 test-cmd-dos test-cmd-wasi \
-        demo port-wasi-applets test-applets version release-check dist \
+        demo version release-check dist \
         install uninstall install-cmd uninstall-cmd clean

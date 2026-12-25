@@ -11,10 +11,9 @@
  * exec. So by default this is the spawn model with port_spawn failing; an
  * external command reports "not found", and jsh runs as a builtins-only shell,
  * the same graceful degrade the JOS and skjegg ports show when their spawn
- * cannot carry what a command needs. Two build options give it programs to run
- * instead, each resolving a command without a real child: PORT_WASI_HOST_SPAWN
- * routes port_spawn to a host import (the browser demo's /bin), and
- * PORT_BUILTIN_APPLETS runs the cmd suite linked into the shell (cmd/applets.c).
+ * cannot carry what a command needs. The browser demo build adds one option,
+ * PORT_WASI_HOST_SPAWN, which routes port_spawn to a host import that runs a
+ * command outside the module (the demo's /bin); the shell itself is unchanged.
  * There are no pipes either, so PORT_SERIAL.
  *
  * WASI also has no fd-copy primitive: dup and dup2 are not implemented in
@@ -208,54 +207,6 @@ port_wait(port_handle h, int *ws)
 {
     (void)h;
     *ws = host_status;
-    return 1;
-}
-#elif defined(PORT_BUILTIN_APPLETS)
-/*
- * In-process applets. The cmd/ utilities are linked into this build, and
- * port_spawn runs one by calling its main directly instead of launching a
- * child, which WASI cannot do. It points the utilities' redirectable standard
- * descriptors (cmd_fd_*, see cmd/libcmd.h) at the descriptors the shell chose
- * for this command: fds[k], or the shell's own k where fds[k] is -1. A pipeline
- * stage thus writes to the temporary file the next stage reads, with no dup2
- * the platform lacks. A command this build does not carry is reported "not
- * found", as the seam asks, and the shell has nothing else to try. See
- * cmd/applets.c for the dispatcher and its limits.
- */
-extern int applet_exists(const char *name);
-extern int applet_run(int argc, char **argv);
-extern int cmd_fd_in, cmd_fd_out, cmd_fd_err;
-
-static int applet_status;
-
-port_handle
-port_spawn(char **argv, const int fds[3], char **env)
-{
-    int argc = 0;
-
-    (void)env;
-    while (argv[argc] != NULL)
-        argc++;
-    if (!applet_exists(argv[0])) {
-        write(STDERR_FILENO, argv[0], (size_t)strlen(argv[0]));
-        write(STDERR_FILENO, ": not found\n", 12);
-        return 0;
-    }
-    cmd_fd_in  = fds[0] < 0 ? STDIN_FILENO  : fds[0];
-    cmd_fd_out = fds[1] < 0 ? STDOUT_FILENO : fds[1];
-    cmd_fd_err = fds[2] < 0 ? STDERR_FILENO : fds[2];
-    applet_status = applet_run(argc, argv);
-    cmd_fd_in  = STDIN_FILENO;
-    cmd_fd_out = STDOUT_FILENO;
-    cmd_fd_err = STDERR_FILENO;
-    return 1;			/* a positive handle; port_wait yields the status */
-}
-
-int
-port_wait(port_handle h, int *ws)
-{
-    (void)h;
-    *ws = applet_status;
     return 1;
 }
 #else

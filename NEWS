@@ -1,5 +1,13 @@
 NEWS -- user-visible changes in jsh
 
+Unreleased
+
+- Removed the experimental in-process applet build (make port-wasi-applets).
+  Linking the utilities into the shell made jsh a busybox-style multi-call
+  binary, which is not what jsh is for, and it put applet-specific code in jsh.c.
+  The browser demo's /bin is unaffected: it runs the utilities as a separate
+  module through the host bridge, with nothing bundled into the shell.
+
 1.6.0 (2026-12-24)
 
 - The cmd suite gained more utilities. Everywhere: tr, grep (fixed-string,

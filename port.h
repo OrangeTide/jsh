@@ -81,15 +81,6 @@
  *                     is passed through literally, which suits a tiny platform
  *                     with no directory reader.
  *
- *   PORT_BUILTIN_APPLETS  Set it on a no-fork platform that cannot spawn but
- *                     links a set of command "applets" into the shell, so a word
- *                     the shell does not handle itself runs one of those in
- *                     process. jsh does not run them; its port_spawn does, so
- *                     this only tells jsh to route a redirect of such a command
- *                     through the fd map rather than its stdout capture stream.
- *                     Used by the experimental WASI applet build (cmd/applets.c);
- *                     left unset everywhere else.
- *
  * jsh.c also uses one derived macro, PORT_SELF_FD_REBIND, set below whenever the
  * shell can rebind its own fd and have a child see the change (fork, or
  * inherited fds). It selects the in-process redirection strategy: dup2 the
