@@ -1,6 +1,6 @@
 NEWS -- user-visible changes in jsh
 
-Unreleased
+1.7.0 (2026-12-25)
 
 - $(( )) now supports assignment: = and the compound forms += -= *= /= %=.
   An assignment stores into the named variable (a local if one is in scope,
