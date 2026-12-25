@@ -44,7 +44,7 @@ either.
   `plat-<plat>.c`.
 - One `.c` per utility: `echo`, `cat`, `pwd`, `env`, `true`, `false`, `ls`,
   `rm`, `mkdir`, `mv`, `cp`, `rmdir`, `wc`, `head`, `tail`, `cut`, `stat`,
-  `sleep`.
+  `sleep`, `tr`, `grep`, `sed`, `hexdump`.
 
 ## Building
 
@@ -126,8 +126,10 @@ shadow the system's tools; put it on PATH (or jsh's PATH) to use them, or point
 
 From `port.h` (the shell seam): `echo`, `cat`, `pwd`, `env`, `true`, `false`
 use the byte, file and environment primitives; `ls` adds the directory reader;
-`rm` adds `port_remove`; `cp`, `wc`, `head`, `tail` and `cut` add nothing beyond
-the file and byte primitives (they read through `libcmd`'s buffered reader).
+`rm` adds `port_remove`; `cp`, `wc`, `head`, `tail`, `cut`, `tr`, `grep`, `sed`
+and `hexdump` add nothing beyond the file and byte primitives (they read through
+`libcmd`'s buffered reader). `grep` and `sed` match a fixed string, not a
+regular expression.
 
 From `portx.h` (the extension seam): `mkdir` uses `portx_mkdir`, `mv` uses
 `portx_rename`, `rmdir` uses `portx_rmdir`, `stat` and `ls -l` use `portx_stat`
@@ -155,8 +157,10 @@ calls `port_init()` first, like the rest.
 
 ## Limits
 
-These are small utilities, not GNU coreutils. `cut` reads a line into a fixed
-buffer (8 KB) and truncates a longer one. `tail` reads the input through a fixed
-window (64 KB), so with more input than that it prints the last N lines that
-fall within the final window. `cp` and `mv` take one source and one
-destination; they do not operate on directories or preserve mode and times.
+These are small utilities, not GNU coreutils. `cut`, `grep` and `sed` read a
+line into a fixed buffer (8 KB) and truncate a longer one. `tail` reads the
+input through a fixed window (64 KB), so with more input than that it prints the
+last N lines that fall within the final window. `cp` and `mv` take one source
+and one destination; they do not operate on directories or preserve mode and
+times. `grep` and `sed` match a fixed string, not a regular expression; `sed`
+does only the `s///` substitution. `tr` reads standard input only.

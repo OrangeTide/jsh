@@ -37,7 +37,8 @@ trap 'rm -rf "$run"' EXIT
 cp cmd/dos/echo.exe  "$run/necho.exe"
 cp cmd/dos/mkdir.exe "$run/xmkdir.exe"
 cp cmd/dos/rmdir.exe "$run/xrmdir.exe"
-for u in cat pwd env true false ls rm mv cp wc head tail cut stat sleep; do
+for u in cat pwd env true false ls rm mv cp wc head tail cut stat sleep \
+         tr grep sed hexdump; do
     cp "cmd/dos/$u.exe" "$run/$u.exe"
 done
 cp "$WATCOM/binw/dos4gw.exe" "$run/"
@@ -83,6 +84,15 @@ xmkdir ldir
 necho a > ldir\aaa
 necho b > ldir\bbb
 ls ldir > o17.txt
+necho hello > trin.txt
+tr a-z A-Z < trin.txt > o18.txt
+necho foo > grin.txt
+necho bar >> grin.txt
+grep bar < grin.txt > o19.txt
+necho one two > sedin.txt
+sed s/one/ONE/ < sedin.txt > o20.txt
+necho A > hdin.txt
+hexdump < hdin.txt > o21.txt
 sleep 1
 xmkdir rd
 xrmdir rd
@@ -151,6 +161,13 @@ if [ -z "$(out O16.TXT)" ]; then pass=$((pass + 1)); else
 # ls lists the directory (dosbox upper-cases the 8.3 names).
 eq 'ls'        'AAA
 BBB'                                  O17.TXT
+
+# Text filters.
+eq 'tr'        'HELLO'               O18.TXT
+eq 'grep'      'bar'                 O19.TXT
+eq 'sed'       'ONE two'             O20.TXT
+has 'hexdump hex'  '00000000  41 0a' O21.TXT
+has 'hexdump text' '|A.|'            O21.TXT
 
 # rmdir removed the empty directory: it is gone on the host (any case).
 if ls -dA "$run"/[Rr][Dd] >/dev/null 2>&1; then

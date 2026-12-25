@@ -79,6 +79,14 @@ eq 'tail -n 1' 'delta epsilon zeta'  "$(wine "$B/tail.exe" -n 1 data.txt 2>/dev/
 eq 'cut -f'   'two'                  "$(wine "$B/cut.exe" -d: -f2 fields.txt 2>/dev/null)"
 eq 'cut -c'   'one'                  "$(wine "$B/cut.exe" -c1-3 fields.txt 2>/dev/null)"
 
+# Text filters fed on a pipe the host shell supplies.
+eq 'tr'   'HELLO'    "$(printf 'hello\n'     | wine "$B/tr.exe" a-z A-Z 2>/dev/null)"
+eq 'grep' 'bar'      "$(printf 'foo\nbar\n'  | wine "$B/grep.exe" bar 2>/dev/null)"
+eq 'sed'  'ONE two'  "$(printf 'one two\n'   | wine "$B/sed.exe" s/one/ONE/ 2>/dev/null)"
+hd=$(printf 'A\n' | wine "$B/hexdump.exe" 2>/dev/null)
+has 'hexdump hex'  '00000000  41 0a' "$hd"
+has 'hexdump text' '|A.|'            "$hd"
+
 # stat reports type and size the same way on every platform; the permission
 # bits differ by OS, so match only the stable parts.
 st=$(wine "$B/stat.exe" data.txt 2>/dev/null)

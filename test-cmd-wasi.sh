@@ -84,6 +84,14 @@ eq 'tail -n 1' 'delta epsilon zeta'  "$(W "$B/tail.wasm" -n 1 data.txt 2>/dev/nu
 eq 'cut -f'   'two'                  "$(W "$B/cut.wasm" -d: -f2 fields.txt 2>/dev/null)"
 eq 'cut -c'   'one'                  "$(W "$B/cut.wasm" -c1-3 fields.txt 2>/dev/null)"
 
+# Text filters fed on a pipe the host shell supplies.
+eq 'tr'   'HELLO'    "$(printf 'hello\n'    | W "$B/tr.wasm" a-z A-Z 2>/dev/null)"
+eq 'grep' 'bar'      "$(printf 'foo\nbar\n' | W "$B/grep.wasm" bar 2>/dev/null)"
+eq 'sed'  'ONE two'  "$(printf 'one two\n'  | W "$B/sed.wasm" s/one/ONE/ 2>/dev/null)"
+hd=$(printf 'A\n' | W "$B/hexdump.wasm" 2>/dev/null)
+has 'hexdump hex'  '00000000  41 0a' "$hd"
+has 'hexdump text' '|A.|'            "$hd"
+
 # stat reports type and size the same way everywhere; WASI has no permission
 # bits (the mode reads as zero), so match only the stable parts.
 st=$(W "$B/stat.wasm" data.txt 2>/dev/null)

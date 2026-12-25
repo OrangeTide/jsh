@@ -127,7 +127,7 @@ DISTNAME  = jsh-$(VERSION)
 #     platform is thus its plat-<plat>.c (already needed for jsh) plus a small
 #     cmd/platx-<plat>.c. `make cmd` builds them for the host.
 CMDS      = echo cat pwd env true false ls rm mkdir mv cp rmdir wc head \
-            tail cut stat sleep
+            tail cut stat sleep tr grep sed hexdump
 CMD_LIB   = cmd/libcmd.c cmd/xgetopt.c
 CMD_PLATX = cmd/platx-posix.c
 CMD_HDR   = cmd/libcmd.h cmd/xgetopt.h cmd/portx.h
