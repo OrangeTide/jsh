@@ -146,7 +146,9 @@ Command substitution
 .IP 3. 4
 Arithmetic substitution
 .B $((expr))
-over integers.
+over integers (see
+.B ARITHMETIC
+below).
 .IP 4. 4
 Field splitting of unquoted expansions on whitespace.
 .IP 5. 4
@@ -168,6 +170,47 @@ and
 are never produced by a wildcard. The same metacharacters also match in
 .B case
 patterns, which do not touch the filesystem.
+.SH ARITHMETIC
+.B $((expr))
+evaluates an integer expression and substitutes its value. The arithmetic is
+done in C
+.BR long ,
+so the range is at least 32 bits on every platform. A bare name inside the
+expression is read as a variable (its value parsed as an integer, 0 if unset or
+non-numeric). The operators, from highest precedence to lowest, are:
+.TP
+.B \- +
+unary minus and plus
+.TP
+.B * / %
+multiply, divide, remainder
+.TP
+.B + \-
+add, subtract
+.TP
+.B < <= > >=
+relational comparisons
+.TP
+.B == !=
+equality and inequality
+.TP
+.B = += \-= *= /= %=
+assignment and compound assignment
+.PP
+A relational or equality operator yields 1 for true and 0 for false. Division
+or remainder by zero yields 0. An assignment stores into the named variable (a
+.B local
+if one is in scope, otherwise a global) and the expression's value is the value
+stored; assignment is right-associative, so
+.B $((x = y = 5))
+sets both
+.B x
+and
+.B y
+to 5. There is no comma operator and no
+.BR ++ ,
+.BR \-\- ,
+or bitwise operators.
 .SH GRAMMAR
 .B jsh
 reads a list of commands separated by
@@ -509,6 +552,7 @@ for i in a b c; do echo $i; done
 greet() { local g=hi; echo "$g $1"; }
 greet there
 echo $((2 + 3 * 4))
+n=10; echo $((n *= 2))
 .fi
 .SH LIMITATIONS
 .B jsh
