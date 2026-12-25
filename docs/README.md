@@ -99,3 +99,36 @@ single-threaded, whole-script model is the right fit for a static page whose job
 is to show jsh, not to be an operating system. None of that lives in `jsh.c`:
 jsh stays the WASI shell it already is, and only this directory's harness and
 `cmd/box.c` carry the demo's `/bin`.
+
+### Future directions (not built here)
+
+These are plausible next steps, unlike the worker-based OS above, which we
+decline. None of them touches `jsh.c`.
+
+A real `/bin` of wasm programs. The carried-in-wasm path already runs a `.wasm`
+file from the sandbox, so a `/bin` is a short step: put each program at
+`/bin/<name>` and have the bridge search it when a bare command name is neither a
+builtin nor a file in the current directory, the way a PATH lookup works. Two
+shapes are open. One keeps the files real, listed by `ls /bin` like any other
+directory, at the cost of shipping or generating a module per program. The other
+has the page synthesize `/bin` as a read-only mount whose entries are the wasm
+modules the harness already holds, so the directory lists the available commands
+without keeping their bytes in the filesystem. Either way the bridge resolves a
+name to a module and instantiates it as it does now.
+
+Loading modules on demand means watching their lifetime. A `WebAssembly.Module`
+and each `Instance` are freed once nothing holds them, so the per-command
+instance the bridge makes is already short-lived, but the module cache is not: it
+grows as new `.wasm` files appear. A real `/bin` should bound that cache or tie a
+compiled module to the presence of its file, dropping the module when the file is
+removed or overwritten, so a long session does not accumulate dead modules and
+their memory.
+
+One module for everything. `cmd/box.c` already bundles the utilities into a
+single multi-call program; a later step could add `jsh.c` itself to that bundle,
+so one `box.wasm` is both the shell and its `/bin`, dispatched on `argv[0]`
+(`box jsh` runs the shell, `box ls` runs ls). The browser demo would then be one
+download rather than two, and a hosted system could ship a single file that is
+the shell and every utility, busybox-style. This still lives in `cmd/box.c`, not
+`jsh.c`: box is the wrapper, and jsh remains a plain WASI shell that names no
+utilities.
