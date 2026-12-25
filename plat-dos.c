@@ -246,6 +246,90 @@ port_remove(const char *path)
     return remove(path);
 }
 
+/*************************************************************************
+ * $(...) output capture (see port.h). This platform has dup2, so capture goes
+ * to a temporary file with fd 1 rebound onto it, and a command the body spawns
+ * inherits fd 1 and is captured too. Calls nest through a small LIFO stack.
+ *************************************************************************/
+#define PORT_CAP_MAX 16
+static struct { int save; int readback; char path[JSH_TMPMAX]; } port_cap_stk[PORT_CAP_MAX];
+static int port_cap_sp;
+
+FILE *
+port_cap_begin(const char *path, int append)
+{
+    char tmp[JSH_TMPMAX];
+    int fd, save, readback = (path == NULL);
+
+    if (port_cap_sp >= PORT_CAP_MAX)
+        return NULL;
+    if (readback) {
+        if (!port_tmpname(tmp, sizeof tmp))
+            return NULL;
+        path = tmp;
+        append = 0;
+    }
+    fd = port_open_write(path, append);
+    if (fd < 0)
+        return NULL;
+    save = port_dup(STDOUT_FILENO);
+    if (save < 0 || port_dup2(fd, STDOUT_FILENO) < 0) {
+        port_close(fd);
+        if (readback)
+            port_remove(path);
+        return NULL;
+    }
+    port_close(fd);
+    port_cap_stk[port_cap_sp].save = save;
+    port_cap_stk[port_cap_sp].readback = readback;
+    port_cap_stk[port_cap_sp].path[0] = '\0';
+    if (readback)
+        snprintf(port_cap_stk[port_cap_sp].path, JSH_TMPMAX, "%s", path);
+    port_cap_sp++;
+    return stdout;		/* builtin output: stdout -> fd 1 -> the capture */
+}
+
+int
+port_cap_end(FILE *stream, char **buf)
+{
+    int i, len = 0;
+
+    (void)stream;
+    if (buf != NULL)
+        *buf = NULL;
+    if (port_cap_sp <= 0)
+        return -1;
+    i = --port_cap_sp;
+    fflush(stdout);
+    port_dup2(port_cap_stk[i].save, STDOUT_FILENO);
+    port_close(port_cap_stk[i].save);
+    if (port_cap_stk[i].readback) {
+        if (buf != NULL) {
+            int rfd = port_open_read(port_cap_stk[i].path);
+
+            if (rfd >= 0) {
+                char *b = NULL, chunk[1024];
+                long r;
+
+                while ((r = port_read(rfd, chunk, (long)sizeof chunk)) > 0) {
+                    char *nb = realloc(b, (size_t)len + (size_t)r + 1);
+
+                    if (nb == NULL) { free(b); b = NULL; len = 0; break; }
+                    b = nb;
+                    memcpy(b + len, chunk, (size_t)r);
+                    len += (int)r;
+                }
+                if (b != NULL)
+                    b[len] = '\0';
+                *buf = b;
+                port_close(rfd);
+            }
+        }
+        port_remove(port_cap_stk[i].path);
+    }
+    return len;
+}
+
 /*
  * Directory listing, for command-line globbing. The shell does not enable it on
  * DOS (PORT_HAVE_GLOB is unset in the shell build, so this is compiled out), but

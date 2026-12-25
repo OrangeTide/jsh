@@ -256,3 +256,61 @@ port_tmpname(char *buf, int cap)
 }
 
 int port_remove(const char *path)     { return remove(path); }
+
+/*************************************************************************
+ * $(...) output capture (see port.h). WASI has no dup2 to rebind fd 1, so a
+ * capture goes to a memory stream the shell points jout at; builtin output is
+ * the only output to capture, since the body cannot spawn here. (A file
+ * destination, used by a redirect, is an ordinary fopen.) Calls nest LIFO.
+ *************************************************************************/
+#define PORT_CAP_MAX 16
+static struct { FILE *fp; char *mbuf; size_t msz; int readback; } port_cap_stk[PORT_CAP_MAX];
+static int port_cap_sp;
+
+FILE *
+port_cap_begin(const char *path, int append)
+{
+    FILE *f;
+    int i = port_cap_sp;
+
+    if (i >= PORT_CAP_MAX)
+        return NULL;
+    port_cap_stk[i].mbuf = NULL;
+    port_cap_stk[i].msz = 0;
+    if (path == NULL) {
+        f = open_memstream(&port_cap_stk[i].mbuf, &port_cap_stk[i].msz);
+        port_cap_stk[i].readback = 1;
+    } else {
+        f = fopen(path, append ? "ab" : "wb");
+        port_cap_stk[i].readback = 0;
+    }
+    if (f == NULL)
+        return NULL;
+    port_cap_stk[i].fp = f;
+    port_cap_sp++;
+    return f;
+}
+
+int
+port_cap_end(FILE *stream, char **buf)
+{
+    int i, len = 0;
+
+    (void)stream;
+    if (buf != NULL)
+        *buf = NULL;
+    if (port_cap_sp <= 0)
+        return -1;
+    i = --port_cap_sp;
+    fflush(port_cap_stk[i].fp);
+    fclose(port_cap_stk[i].fp);		/* for a capture, flushes/terminates mbuf */
+    if (port_cap_stk[i].readback) {
+        if (buf != NULL && port_cap_stk[i].mbuf != NULL) {
+            *buf = port_cap_stk[i].mbuf;	/* ownership passes to the caller */
+            len = (int)port_cap_stk[i].msz;
+        } else {
+            free(port_cap_stk[i].mbuf);
+        }
+    }
+    return len;
+}

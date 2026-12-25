@@ -2999,11 +2999,9 @@ arith_eval(const char *expr)
 /*
  * Run shell text and capture its stdout, for $(command). The text is parsed
  * into a tree (the lexer no longer mutates its input, so it can scan this
- * string directly), then run with fd 1 redirected into a pipe. The output is
- * capped at CMDSUB_MAX bytes with trailing newlines stripped, as command
- * substitution requires. It runs synchronously, so a command whose output
- * exceeds the pipe buffer before it exits would hang; substitutions are meant
- * to be small.
+ * string directly), then run with the shell's standard output sent to a capture
+ * the port provides (see port_cap_begin). The output is capped at CMDSUB_MAX
+ * bytes with trailing newlines stripped, as command substitution requires.
  */
 static char *
 capture_command(const char *text)
@@ -3013,7 +3011,7 @@ capture_command(const char *text)
     int save_have = have_peek;
     struct node *tree;
     char *out;
-    int total = 0, r;
+    int total = 0;
 
     /* parse the substitution text with a saved/restored lexer state */
     lexpos = (char *)text;
@@ -3031,91 +3029,33 @@ capture_command(const char *text)
      * fd 1 (or swaps jout), so earlier output cannot leak into this body's. */
     fflush(jout);
 
-#if defined(PORT_CAPTURE_STREAM)
-    /*
-     * The platform has no dup/dup2 to redirect fd 1 and restore it (WASI), so
-     * capture a builtin's output through the jout stream instead: point jout at
-     * a memory stream, run the body, then copy the bytes back. A command that
-     * tried to spawn cannot here, so all capturable output is a builtin's.
-     */
-    {
-        FILE *save = jout;
-        char *mbuf = NULL;
-        size_t msz = 0;
-        FILE *m = open_memstream(&mbuf, &msz);
-
-        (void)r;		/* the stream path needs no read counter */
-        if (m == NULL)
-            return out;
-        jout = m;
-        execute_tree(tree, 0);
-        jout = save;
-        fclose(m);		/* flush and NUL-terminate mbuf */
-        if (mbuf != NULL) {
-            total = (int)(msz < (size_t)(CMDSUB_MAX - 1) ?
-                          msz : (size_t)(CMDSUB_MAX - 1));
-            memcpy(out, mbuf, (size_t)total);
-            free(mbuf);
-        }
-    }
-#elif defined(PORT_SERIAL)
-    /*
-     * No pipe on a serial platform: run the body with stdout to a temporary
-     * file, then read the file back. The body runs to completion before the
-     * read, so any output size is fine.
-     */
-    {
-        char tmp[JSH_TMPMAX];
-        int wfd, rfd, save1;
-
-        if (!port_tmpname(tmp, sizeof tmp))
-            return out;
-        wfd = port_open_write(tmp, 0);
-        if (wfd < 0)
-            return out;
-        save1 = port_dup(1);
-        port_dup2(wfd, 1);
-        port_close(wfd);
-        execute_tree(tree, 0);
-        fflush(jout);		/* push an in-process builtin's output to the file */
-        port_dup2(save1, 1);
-        port_close(save1);
-        rfd = port_open_read(tmp);
-        if (rfd >= 0) {
-            while (total < CMDSUB_MAX - 1 &&
-                   (r = (int)port_read(rfd, out + total, CMDSUB_MAX - 1 - total)) > 0)
-                total += r;
-            port_close(rfd);
-        }
-        port_remove(tmp);
-    }
-#else
-  {
-    int p[2];
-
-    if (port_pipe(p) < 0)
-        return out;
-
 #ifdef PORT_SELF_FD_REBIND
     /*
-     * The shell can rebind its own fd 1 onto the pipe, so run the whole body in
-     * place with stdout captured, then drain. A command that forks or spawns
-     * inside inherits the redirected fd 1.
+     * Run the body with the shell's standard output sent to a capture buffer the
+     * port provides, then copy the bytes back. port_cap_begin hides whether it
+     * rebinds fd 1 (so a command the body spawns is captured too) or retargets
+     * the output stream where the platform has no dup2 (WASI); jsh needs no
+     * per-platform code here.
      */
     {
-        int save1 = port_dup(1);
+        FILE *cap = port_cap_begin(NULL, 0);
+        FILE *save = jout;
+        char *buf = NULL;
+        int n;
 
-        port_dup2(p[1], 1);
-        port_close(p[1]);
+        if (cap == NULL)
+            return out;
+        jout = cap;
         execute_tree(tree, 0);
-        fflush(jout);		/* push an in-process builtin's output to the pipe */
-        port_dup2(save1, 1);	/* write end now closed: the reader sees EOF */
-        port_close(save1);
+        fflush(jout);		/* push the body's builtin output to the capture */
+        jout = save;
+        n = port_cap_end(cap, &buf);
+        if (buf != NULL) {
+            total = n < CMDSUB_MAX - 1 ? n : CMDSUB_MAX - 1;
+            memcpy(out, buf, (size_t)total);
+            free(buf);
+        }
     }
-    while (total < CMDSUB_MAX - 1 &&
-           (r = (int)port_read(p[0], out + total, CMDSUB_MAX - 1 - total)) > 0)
-        total += r;
-    port_close(p[0]);
 #else
     /*
      * No self-rebind: a spawned child's fds come only from the map passed to
@@ -3125,8 +3065,11 @@ capture_command(const char *text)
      * pipe; its output must fit the pipe buffer, since the shell drains after.
      */
     {
+        int p[2], r;
         struct node *inner = tree;
 
+        if (port_pipe(p) < 0)
+            return out;
         while (inner != NULL && inner->type == N_REDIR)
             inner = inner->redir.cmd;
         if (inner != NULL && inner->type == N_CMD) {
@@ -3162,8 +3105,6 @@ capture_command(const char *text)
         }
     }
 #endif /* PORT_SELF_FD_REBIND */
-  }
-#endif /* PORT_SERIAL */
 
     while (total > 0 && out[total - 1] == '\n')
         total--;			/* strip trailing newlines */

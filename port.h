@@ -318,9 +318,11 @@ int port_kill(port_handle h, int status);
 #endif
 
 /*
- * Temporary files, used only by a PORT_SERIAL platform, which has no pipe and
- * so stages a pipeline and captures a $(...) through temporary files. A
- * non-serial platform need not define these.
+ * Temporary files. A here-document is staged through one on every platform; a
+ * PORT_SERIAL platform also stages a pipeline through them, and port_cap_begin
+ * below captures a $(...) through one where it rebinds fd 1. A platform that
+ * needs none of these (no serial pipeline, and a capture that uses a memory
+ * stream) need not define them.
  *
  *   port_tmpname fills buf with a fresh temporary file path and returns buf,
  *     or NULL on failure. JSH_TMPMAX is a safe size for buf.
@@ -329,5 +331,26 @@ int port_kill(port_handle h, int status);
 #define JSH_TMPMAX 64
 char *port_tmpname(char *buf, int cap);
 int   port_remove(const char *path);
+
+#ifdef PORT_SELF_FD_REBIND
+/*
+ * Capture the shell's standard output while it runs a $(...) body, so the shell
+ * needs no per-platform code for it. The caller runs the body with its builtin
+ * output stream (jout) pointed at the returned FILE*; a command the body starts
+ * sends its stdout to the same place. The port chooses the mechanism: rebind
+ * fd 1 onto a temporary file where it can (so a started child is captured too),
+ * or a memory stream where it has no dup2 (WASI). Nestable (LIFO).
+ *
+ *   port_cap_begin starts a capture to a temporary buffer when path is NULL, or
+ *     to the file at path (append chooses truncate vs append) otherwise. It
+ *     returns the stream to use as jout, or NULL on failure.
+ *   port_cap_end ends the innermost capture and restores the previous output.
+ *     For a buffer capture it sets *buf to the captured bytes, malloc'd and
+ *     NUL-terminated (the caller frees them), and returns the length; for a file
+ *     it sets *buf to NULL and returns 0; it returns -1 on error.
+ */
+FILE *port_cap_begin(const char *path, int append);
+int   port_cap_end(FILE *stream, char **buf);
+#endif
 
 #endif /* JSH_PORT_H */

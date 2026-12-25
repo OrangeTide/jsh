@@ -70,15 +70,17 @@ the top of `port.h`; in brief:
 | `PORT_HAVE_KILL` | the platform has a working `port_kill`, so jsh builds a `kill` built-in; without it `kill` is not a built-in and resolves as an external command |
 | `PORT_PATH_SEP` | the PATH entry separator as a char constant; defaults to `':'`, a DOS or Windows port sets `';'` |
 | `PORT_PATH_NOCASE` | the filesystem ignores case, so the `path` built-in compares PATH entries case-insensitively; set on DOS and Windows |
-| `PORT_CAPTURE_STREAM` | the platform has no `dup`/`dup2` to save and restore fd 1 (WASI), so jsh captures a `$(...)` body and a builtin's output redirect through its stdout stream (`jout`), not by rebinding fd 1; use it with `PORT_INHERIT_FDS` |
+| `PORT_CAPTURE_STREAM` | the platform has no `dup`/`dup2` to save and restore fd 1 (WASI), so jsh redirects a builtin's output to a file through its stdout stream (`jout`), not by rebinding fd 1; a `$(...)` body goes through the `port_cap_*` seam instead, so this macro no longer governs it; use it with `PORT_INHERIT_FDS` |
 | `PORT_HAVE_GLOB` | the platform can list a directory, so jsh expands the pathname patterns `*`, `?` and `[...]`; it then needs the `port_opendir` / `port_readdir` / `port_closedir` seam. Left unset, globbing is compiled out and a pattern passes through literally |
 
 One derived macro, `PORT_SELF_FD_REBIND`, is set automatically when the shell
 can rebind its own fd and have a child see it (fork, or `PORT_INHERIT_FDS`). It
-selects the in-process redirection strategy: `dup2` the shell's own fd for a
-redirected builtin and for a `$(compound list)` body, or, when it is unset,
-route a spawned child's output through `port_cmdsub_out` and leave an
-in-process builtin unredirected.
+selects where command substitution is captured: a `PORT_SELF_FD_REBIND`
+platform runs a `$(compound list)` body in place and captures it through the
+`port_cap_begin`/`port_cap_end` seam (which rebinds fd 1 onto a temporary file,
+or uses a memory stream where it has no `dup2`); when the macro is unset, a
+child's output routes through `port_cmdsub_out` instead, and an in-process
+builtin is left unredirected.
 
 ## The seam
 
@@ -121,6 +123,13 @@ in-process builtin unredirected.
   `port_open_write`/`port_open_read`. The here-document opens the file for
   reading and removes it at once, so where the system allows deleting an open
   file nothing is left behind.
+- **Output capture** (only where `PORT_SELF_FD_REBIND` is set): `port_cap_begin`
+  and `port_cap_end`, which capture a `$(...)` body's output so jsh needs no
+  per-platform code for it. `port_cap_begin` returns the stream to run the body
+  against and `port_cap_end` hands back the captured bytes. A platform with
+  `dup2` rebinds fd 1 onto a temporary file (so a command the body spawns is
+  captured too); WASI, which has no `dup2`, uses a memory stream. See the header
+  for the exact contract.
 - **Directory listing** (only where `PORT_HAVE_GLOB` is set): `port_opendir`,
   `port_readdir`, `port_closedir`. They back command-line globbing and wrap the
   platform's directory reader (`opendir`/`readdir` on POSIX and WASI).
@@ -142,8 +151,10 @@ in-process builtin unredirected.
   `port_kill` only when the platform sets `PORT_HAVE_KILL` (see below).
 
 A plat file defines only the functions its model uses. The spawn-model files
-need not define `port_fork`/`port_child_*`/`port_waitpid`, and a self-rebind
-platform need not define `port_cmdsub_out`.
+need not define `port_fork`/`port_child_*`/`port_waitpid`; a self-rebind
+platform defines `port_cap_begin`/`port_cap_end` and not `port_cmdsub_out`,
+while a platform without self-rebind defines `port_cmdsub_out` and not the
+capture pair.
 
 ## The extension seam for the cmd suite
 
@@ -177,8 +188,8 @@ these names, either through the usual headers or, under
 - control: `exit`, `atexit`, `abort`, `setjmp`, `longjmp` (and `jmp_buf`)
 
 A `PORT_CAPTURE_STREAM` platform needs a little more of `<stdio.h>`, since it
-captures through streams rather than descriptors: `open_memstream` for a
-`$(...)` body, and `fopen`/`fclose` for a builtin's output redirect.
+works through streams rather than descriptors: `open_memstream` for the
+`port_cap_begin` capture, and `fopen`/`fclose` for a builtin's output redirect.
 
 Everything else the shell needs from the system, including the whole process
 model, the console, files, pipes and the environment, is reached through the
