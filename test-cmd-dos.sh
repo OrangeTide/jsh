@@ -38,7 +38,7 @@ cp cmd/dos/echo.exe  "$run/necho.exe"
 cp cmd/dos/mkdir.exe "$run/xmkdir.exe"
 cp cmd/dos/rmdir.exe "$run/xrmdir.exe"
 for u in cat pwd env true false ls rm mv cp wc head tail cut stat sleep \
-         tr grep sed hexdump; do
+         tr grep sed hexdump tee cmp uniq seq sort mktemp; do
     cp "cmd/dos/$u.exe" "$run/$u.exe"
 done
 cp "$WATCOM/binw/dos4gw.exe" "$run/"
@@ -93,6 +93,23 @@ necho one two > sedin.txt
 sed s/one/ONE/ < sedin.txt > o20.txt
 necho A > hdin.txt
 hexdump < hdin.txt > o21.txt
+necho b > sortin.txt
+necho a >> sortin.txt
+necho c >> sortin.txt
+sort < sortin.txt > o22.txt
+necho a > uniqin.txt
+necho a >> uniqin.txt
+necho b >> uniqin.txt
+uniq < uniqin.txt > o23.txt
+seq 3 > o24.txt
+necho hi > teein.txt
+tee teed.txt < teein.txt > o25.txt
+necho x > cmpa.txt
+necho x > cmpb.txt
+cmp cmpa.txt cmpb.txt > o26.txt
+necho y > cmpb.txt
+cmp cmpa.txt cmpb.txt > o27.txt
+mktemp > o28.txt
 sleep 1
 xmkdir rd
 xrmdir rd
@@ -168,6 +185,26 @@ eq 'grep'      'bar'                 O19.TXT
 eq 'sed'       'ONE two'             O20.TXT
 has 'hexdump hex'  '00000000  41 0a' O21.TXT
 has 'hexdump text' '|A.|'            O21.TXT
+
+eq 'sort'      'a
+b
+c'                                    O22.TXT
+eq 'uniq'      'a
+b'                                    O23.TXT
+eq 'seq'       '1
+2
+3'                                    O24.TXT
+eq 'tee stdout' 'hi'                 O25.TXT
+eq 'tee file'   'hi'                 TEED.TXT
+eq 'cmp same'   ''                   O26.TXT
+has 'cmp differ' 'differ'            O27.TXT
+
+# mktemp names and creates a file (jsht*.tmp) in the current directory.
+if [ -n "$(out O28.TXT)" ] && ls "$run"/[Jj][Ss][Hh][Tt]*.[Tt][Mm][Pp] >/dev/null 2>&1; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo 'FAIL: mktemp'
+fi
 
 # rmdir removed the empty directory: it is gone on the host (any case).
 if ls -dA "$run"/[Rr][Dd] >/dev/null 2>&1; then

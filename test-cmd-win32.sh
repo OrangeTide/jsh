@@ -87,6 +87,31 @@ hd=$(printf 'A\n' | wine "$B/hexdump.exe" 2>/dev/null)
 has 'hexdump hex'  '00000000  41 0a' "$hd"
 has 'hexdump text' '|A.|'            "$hd"
 
+eq 'sort' 'a
+b
+c' "$(printf 'b\na\nc\n' | wine "$B/sort.exe" 2>/dev/null)"
+eq 'uniq' 'a
+b' "$(printf 'a\na\nb\n' | wine "$B/uniq.exe" 2>/dev/null)"
+eq 'seq'  '1
+2
+3' "$(wine "$B/seq.exe" 3 2>/dev/null)"
+
+# tee: standard output and the file both get the input.
+eq 'tee stdout' 'hi' "$(printf 'hi\n' | wine "$B/tee.exe" teed.txt 2>/dev/null)"
+eq 'tee file'   'hi' "$(cat teed.txt 2>/dev/null)"
+
+# cmp: identical is silent, a difference names the byte.
+printf 'x\n' > cmpa; printf 'x\n' > cmpb
+eq  'cmp same'   ''       "$(wine "$B/cmp.exe" cmpa cmpb 2>/dev/null)"
+printf 'y\n' > cmpb
+has 'cmp differ' 'differ' "$(wine "$B/cmp.exe" cmpa cmpb 2>/dev/null)"
+
+# mktemp: prints and creates a file in the current directory.
+rm -f jsht*.tmp
+mkname=$(wine "$B/mktemp.exe" 2>/dev/null)
+{ [ -n "$mkname" ] && ls jsht*.tmp >/dev/null 2>&1; } \
+    && pass=$((pass + 1)) || { fail=$((fail + 1)); echo 'FAIL: mktemp'; }
+
 # stat reports type and size the same way on every platform; the permission
 # bits differ by OS, so match only the stable parts.
 st=$(wine "$B/stat.exe" data.txt 2>/dev/null)

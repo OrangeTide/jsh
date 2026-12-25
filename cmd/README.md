@@ -44,7 +44,8 @@ either.
   `plat-<plat>.c`.
 - One `.c` per utility: `echo`, `cat`, `pwd`, `env`, `true`, `false`, `ls`,
   `rm`, `mkdir`, `mv`, `cp`, `rmdir`, `wc`, `head`, `tail`, `cut`, `stat`,
-  `sleep`, `tr`, `grep`, `sed`, `hexdump`.
+  `sleep`, `tr`, `grep`, `sed`, `hexdump`, `tee`, `cmp`, `uniq`, `seq`,
+  `sort`, `mktemp`.
 
 ## Building
 
@@ -126,10 +127,11 @@ shadow the system's tools; put it on PATH (or jsh's PATH) to use them, or point
 
 From `port.h` (the shell seam): `echo`, `cat`, `pwd`, `env`, `true`, `false`
 use the byte, file and environment primitives; `ls` adds the directory reader;
-`rm` adds `port_remove`; `cp`, `wc`, `head`, `tail`, `cut`, `tr`, `grep`, `sed`
-and `hexdump` add nothing beyond the file and byte primitives (they read through
-`libcmd`'s buffered reader). `grep` and `sed` match a fixed string, not a
-regular expression.
+`rm` adds `port_remove`; `cp`, `wc`, `head`, `tail`, `cut`, `tr`, `grep`, `sed`,
+`hexdump`, `tee`, `cmp`, `uniq`, `seq` and `sort` add nothing beyond the file
+and byte primitives (they read through `libcmd`'s buffered reader); `mktemp`
+uses the temp-name primitive `port_tmpname`. `grep` and `sed` match a fixed
+string, not a regular expression.
 
 From `portx.h` (the extension seam): `mkdir` uses `portx_mkdir`, `mv` uses
 `portx_rename`, `rmdir` uses `portx_rmdir`, `stat` and `ls -l` use `portx_stat`
@@ -163,4 +165,7 @@ input through a fixed window (64 KB), so with more input than that it prints the
 last N lines that fall within the final window. `cp` and `mv` take one source
 and one destination; they do not operate on directories or preserve mode and
 times. `grep` and `sed` match a fixed string, not a regular expression; `sed`
-does only the `s///` substitution. `tr` reads standard input only.
+does only the `s///` substitution. `tr` reads standard input only. `sort` holds
+every line in memory (heap), so it is the one utility without a fixed working
+set; `seq` works in whole integers. `mktemp` creates the file so the name is
+reserved, but relies on the platform's temp directory being writable.

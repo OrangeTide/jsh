@@ -92,6 +92,31 @@ hd=$(printf 'A\n' | W "$B/hexdump.wasm" 2>/dev/null)
 has 'hexdump hex'  '00000000  41 0a' "$hd"
 has 'hexdump text' '|A.|'            "$hd"
 
+eq 'sort' 'a
+b
+c' "$(printf 'b\na\nc\n' | W "$B/sort.wasm" 2>/dev/null)"
+eq 'uniq' 'a
+b' "$(printf 'a\na\nb\n' | W "$B/uniq.wasm" 2>/dev/null)"
+eq 'seq'  '1
+2
+3' "$(W "$B/seq.wasm" 3 2>/dev/null)"
+
+# tee: standard output and the file both get the input.
+eq 'tee stdout' 'hi' "$(printf 'hi\n' | W "$B/tee.wasm" teed.txt 2>/dev/null)"
+eq 'tee file'   'hi' "$(cat teed.txt 2>/dev/null)"
+
+# cmp: identical is silent, a difference names the byte.
+printf 'x\n' > cmpa; printf 'x\n' > cmpb
+eq  'cmp same'   ''       "$(W "$B/cmp.wasm" cmpa cmpb 2>/dev/null)"
+printf 'y\n' > cmpb
+has 'cmp differ' 'differ' "$(W "$B/cmp.wasm" cmpa cmpb 2>/dev/null)"
+
+# mktemp: prints and creates a file in the current directory.
+rm -f jsht*.tmp
+mkname=$(W "$B/mktemp.wasm" 2>/dev/null)
+{ [ -n "$mkname" ] && ls jsht*.tmp >/dev/null 2>&1; } \
+    && pass=$((pass + 1)) || { fail=$((fail + 1)); echo 'FAIL: mktemp'; }
+
 # stat reports type and size the same way everywhere; WASI has no permission
 # bits (the mode reads as zero), so match only the stable parts.
 st=$(W "$B/stat.wasm" data.txt 2>/dev/null)
