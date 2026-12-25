@@ -52,7 +52,8 @@
  * Arithmetic - $(( expr ))
  * ------------------------
  *
- * Integer-only expression evaluator using shunting-yard.
+ * Integer-only expression evaluator, recursive descent over C long (so the
+ * range is at least 32 bits on every platform, not the 16 of a 16-bit int).
  * The shell lexer sees $(( as a single token and scans for the
  * matching )) by tracking paren depth (start at 2, ( increments,
  * ) decrements, done at 0). The inner string is handed to the
@@ -60,12 +61,12 @@
  * are implicitly treated as $NAME variable references.
  *
  * Operator precedence (high to low):
- *   unary -
+ *   unary - +
  *   * / %
  *   + -
  *   < <= > >=
  *   == !=
- *   = += -= *= /= %=       (right-associative)
+ * There is no assignment inside $(( )); division or modulo by zero yields 0.
  *
  * Word expansion order
  * --------------------
@@ -2835,10 +2836,12 @@ import_environ(void)
 /*****************************************************************************
  * Arithmetic evaluation for $(( expr ))
  *
- * A small recursive-descent integer evaluator. Precedence, high to low:
- * unary +/-, * / %, binary + -, relational < <= > >=, equality == !=.
- * A bare identifier is a variable reference (its value read with get_var and
- * parsed as an integer, 0 if unset). Division or modulo by zero yields 0.
+ * A small recursive-descent evaluator over C long, so the range is the same at
+ * least 32 bits on every platform (and not the 16 bits a 16-bit int would give
+ * on real-mode DOS). Precedence, high to low: unary +/-, * / %, binary + -,
+ * relational < <= > >=, equality == !=. A bare identifier is a variable
+ * reference (its value read with get_var and parsed as a long, 0 if unset).
+ * Division or modulo by zero yields 0.
  * Parsing stops at the first character it cannot consume, e.g. the ')' that
  * closes the expression, so the caller need not pre-terminate the substring.
  ****************************************************************************/
@@ -2851,12 +2854,12 @@ arith_skip(void)
         arith_p++;
 }
 
-static int arith_expr(void);
+static long arith_expr(void);
 
-static int
+static long
 arith_primary(void)
 {
-    int v;
+    long v;
 
     arith_skip();
     if (*arith_p == '(') {
@@ -2893,15 +2896,15 @@ arith_primary(void)
             name[i++] = *arith_p++;
         name[i] = '\0';
         val = get_var(name);
-        return val ? atoi(val) : 0;
+        return val ? atol(val) : 0;
     }
     return 0;
 }
 
-static int
+static long
 arith_mul(void)
 {
-    int v = arith_primary(), d;
+    long v = arith_primary(), d;
 
     for (;;) {
         arith_skip();
@@ -2922,10 +2925,10 @@ arith_mul(void)
     return v;
 }
 
-static int
+static long
 arith_add(void)
 {
-    int v = arith_mul();
+    long v = arith_mul();
 
     for (;;) {
         arith_skip();
@@ -2941,10 +2944,10 @@ arith_add(void)
     return v;
 }
 
-static int
+static long
 arith_rel(void)
 {
-    int v = arith_add();
+    long v = arith_add();
 
     for (;;) {
         arith_skip();
@@ -2966,10 +2969,10 @@ arith_rel(void)
     return v;
 }
 
-static int
+static long
 arith_expr(void)
 {
-    int v = arith_rel();
+    long v = arith_rel();
 
     for (;;) {
         arith_skip();
@@ -2985,7 +2988,7 @@ arith_expr(void)
     return v;
 }
 
-static int
+static long
 arith_eval(const char *expr)
 {
     arith_p = expr;
@@ -3011,8 +3014,9 @@ capture_command(const char *text)
     struct token save_cur = cur_tok, save_peek = peek_tok;
     int save_have = have_peek;
     struct node *tree;
-    char *out;
-    int total = 0;
+    FILE *cap, *save;
+    char *out, *buf = NULL;
+    int total = 0, n;
 
     /* parse the substitution text with a saved/restored lexer state */
     lexpos = (char *)text;
@@ -3023,31 +3027,27 @@ capture_command(const char *text)
     peek_tok = save_peek;
     have_peek = save_have;
 
-    out = arena_alloc(CMDSUB_MAX);
-    out[0] = '\0';
-
     /* Flush pending builtin output to the real stdout before the capture rebinds
      * fd 1 (or swaps jout), so earlier output cannot leak into this body's. */
     fflush(jout);
 
     /*
      * Run the body in the shell's own process (so it sees the shell's functions
-     * and variables) with its output sent to a capture buffer the port provides,
-     * then copy the bytes back. port_cap_begin hides the mechanism: it rebinds
-     * fd 1 onto a temporary file where the platform has dup2 (so a command the
-     * body spawns is captured too), swaps the jout stream for a memory stream
-     * where it has no dup2 (WASI), or routes both the shell's output and a
-     * spawned child's output to one sink on an fd-map model (skjegg). jsh needs
-     * no per-platform code here.
+     * and variables) with its output sent to a capture buffer the port provides.
+     * port_cap_begin hides the mechanism: it rebinds fd 1 onto a temporary file
+     * where the platform has dup2 (so a command the body spawns is captured too),
+     * swaps the jout stream for a memory stream where it has no dup2 (WASI), or
+     * routes both the shell's output and a spawned child's output to one sink on
+     * an fd-map model (skjegg). jsh needs no per-platform code here.
+     *
+     * The result buffer is taken from the arena only after the body has run and
+     * is sized to the captured bytes, not reserved at CMDSUB_MAX up front: a
+     * nested $(...) would otherwise hold one full-size buffer per level and
+     * overflow a small arena (as on the 16-bit DOS build).
      */
-    {
-        FILE *cap = port_cap_begin(NULL, 0);
-        FILE *save = jout;
-        char *buf = NULL;
-        int n;
-
-        if (cap == NULL)
-            return out;
+    cap = port_cap_begin(NULL, 0);
+    if (cap != NULL) {
+        save = jout;
         jout = cap;
         execute_tree(tree, 0);
         fflush(jout);		/* push the body's builtin output to the capture */
@@ -3055,14 +3055,16 @@ capture_command(const char *text)
         n = port_cap_end(cap, &buf);
         if (buf != NULL) {
             total = n < CMDSUB_MAX - 1 ? n : CMDSUB_MAX - 1;
-            memcpy(out, buf, (size_t)total);
-            free(buf);
+            while (total > 0 && buf[total - 1] == '\n')
+                total--;		/* strip trailing newlines */
         }
     }
 
-    while (total > 0 && out[total - 1] == '\n')
-        total--;			/* strip trailing newlines */
+    out = arena_alloc(total + 1);
+    if (total > 0)
+        memcpy(out, buf, (size_t)total);
     out[total] = '\0';
+    free(buf);			/* free(NULL) is harmless when nothing was captured */
     return out;
 }
 
@@ -3267,7 +3269,7 @@ expand_core(const char *start, char **maskp, int heredoc)
     const char *s;
     unsigned quoting; /* 0 = no quote, 1 = single quote, 2 = double quote */
     char name_buf[MAXVARNAME];
-    char num_buf[12]; /* enough for "-2147483648\0" */
+    char num_buf[24]; /* fits a 64-bit long from arithmetic, "%ld" */
     const char *value;
     int namelen;
 
@@ -3331,7 +3333,7 @@ restart:
                  * matching )) by tracking paren depth from 2. */
                 int depth = 2;
                 s += 2;
-                snprintf(num_buf, sizeof(num_buf), "%d", arith_eval(s));
+                snprintf(num_buf, sizeof(num_buf), "%ld", arith_eval(s));
                 value = num_buf;
                 while (*s && depth > 0) {
                     if (*s == '(') depth++;
