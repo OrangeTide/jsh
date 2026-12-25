@@ -1,6 +1,6 @@
 NEWS -- user-visible changes in jsh
 
-Unreleased
+1.6.0 (2026-12-24)
 
 - The cmd suite gained more utilities. Everywhere: tr, grep (fixed-string,
   -nvic), sed (a single fixed-string s///), hexdump (-C), tee, cmp, uniq (-cdu),
