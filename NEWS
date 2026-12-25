@@ -14,6 +14,12 @@ Unreleased
   system runs. The page seeds a few sample files to start. One module carries the
   shared libc and seam once, where thirty separate .wasm would repeat them. These
   are demo features, not part of jsh.
+- The browser demo can also run a WebAssembly program carried into its sandbox as
+  a file, not only the built-in /bin. A command the /bin does not provide is
+  looked up as a file, and if it is a .wasm program the page instantiates it
+  against the shell's terminal and current directory, so a program built
+  elsewhere and dropped into the filesystem runs under the shell. The page seeds
+  one such program, hello; try "./hello there". A demo feature, not part of jsh.
 - An experimental WASI build runs the cmd suite in-process, so a plain wasmtime
   with no host import and no second module runs ls, cat, grep and the rest.
   "make port-wasi-applets" links the utilities into the shell (plat-wasi.c built
