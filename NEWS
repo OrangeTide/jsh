@@ -6,7 +6,8 @@ Unreleased
   An assignment stores into the named variable (a local if one is in scope,
   else global) and yields the stored value, so echo $((x = 5)) prints 5 and
   sets x, and a = b = 7 sets both. The arithmetic evaluator also moved to C
-  long, so values hold at least 32 bits even on 16-bit DOS.
+  long, so values hold at least 32 bits even on 16-bit DOS. The man page gains
+  an ARITHMETIC section listing every $(( )) operator and its precedence.
 - The output of a $(...), of a builtin, and of a function sent to a file is now
   captured through one port seam (port_cap_begin/port_cap_end) on every
   platform. jsh.c carries no platform-specific capture code: the WASI-only
