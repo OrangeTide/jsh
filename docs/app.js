@@ -54,6 +54,8 @@ echo "first note"  > notes/one.txt
 echo "second note" > notes/two.txt
 ls notes
 cat notes/*.txt`,
+    "a .wasm program": `ls
+./hello built outside jsh`,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -67,6 +69,48 @@ const psSpan = $("ps");
 let wasmModule = null;
 let boxModule = null;
 let wasmError = null;
+
+// Programs the sandbox can run beyond box's built-in /bin: any .wasm file in the
+// filesystem. A WASI module must be compiled to a Module before it can be
+// instantiated, and the browser forbids compiling all but tiny modules
+// synchronously, while the host call that runs a command is synchronous. So a
+// program's bytes are compiled up front and cached by a signature of those
+// bytes; run() then instantiates the cached Module synchronously. sampleBytes
+// holds the demo's seeded example program (docs/hello.wasm), kept so each replay
+// can seed it into a fresh filesystem.
+let sampleBytes = null;
+const userModules = new Map();
+
+// A cheap content signature: length plus the first and last few bytes. Enough to
+// tell the demo's programs apart and to match a file to its compiled Module.
+function sigOf(b) {
+    const hex = (i) => (b[i] || 0).toString(16).padStart(2, "0");
+    let s = b.length + ":";
+    for (let i = 0; i < 8 && i < b.length; i++) s += hex(i);
+    s += ":";
+    for (let i = Math.max(0, b.length - 8); i < b.length; i++) s += hex(i);
+    return s;
+}
+
+// Does b begin with the WebAssembly magic number "\0asm"?
+function isWasm(b) {
+    return b && b.length >= 4 &&
+        b[0] === 0x00 && b[1] === 0x61 && b[2] === 0x73 && b[3] === 0x6d;
+}
+
+// Compile bytes to a Module and cache it under their signature, so run() can
+// instantiate it synchronously later. A buffer that will not compile is skipped.
+async function registerWasm(bytes) {
+    const k = sigOf(bytes);
+    if (!userModules.has(k)) {
+        try {
+            userModules.set(k, await WebAssembly.compile(bytes));
+        } catch (e) {
+            return null;
+        }
+    }
+    return k;
+}
 
 // The live session: the commands run so far, the merged output the last replay
 // produced (so a new command's output is the part beyond it), and the prompt
@@ -104,6 +148,15 @@ async function compileWasm(url) {
         boxModule = await compileWasm("box.wasm");
     } catch (e) {
         boxModule = null;
+    }
+    // The seeded sample program; optional, like box. Compile it up front so the
+    // synchronous host call can instantiate it, and keep its bytes for seeding.
+    try {
+        const buf = await (await fetch("hello.wasm")).arrayBuffer();
+        sampleBytes = new Uint8Array(buf);
+        await registerWasm(sampleBytes);
+    } catch (e) {
+        sampleBytes = null;
     }
     if (wasmError) {
         input.disabled = true;
@@ -149,6 +202,14 @@ async function compileWasm(url) {
 // are left unsupported. A redirect (cmd < file) is passed through as the child's
 // standard input; a bare standard input is left empty so a filter does not read
 // the replayed session script.
+//
+// A command that box does not carry is then looked up as a file in the sandbox:
+// if it is a .wasm program (its bytes begin with the wasm magic) and was
+// compiled to a Module up front, it runs the same way, as a child sharing the
+// shell's terminal and directory. That is how a program built elsewhere and
+// carried into the filesystem runs here; the demo seeds one such program,
+// "hello". Only a name that is neither a box applet nor a wasm file makes run()
+// return -1, so jsh reports "not found".
 const BOX_APPLETS = new Set([
     "echo", "cat", "pwd", "env", "true", "false", "ls", "rm", "mkdir", "mv",
     "cp", "rmdir", "wc", "head", "tail", "cut", "stat", "touch", "ln", "tr",
@@ -191,34 +252,67 @@ function makeBin(wasi) {
         return dir;
     };
 
+    // The File at a path, resolved against the shell's cwd (or the root for an
+    // absolute path), or null if it is not a plain file.
+    const fileAt = (path, cwdParts) => {
+        const parts = split(path);
+        if (parts.length === 0)
+            return null;
+        const base = parts[parts.length - 1];
+        const dirParts = (path.startsWith("/") ? [] : cwdParts)
+            .concat(parts.slice(0, -1));
+        const e = dirAt(dirParts).contents.get(base);
+        return (e instanceof File) ? e : null;
+    };
+
     const run = (argvPtr, argc, fd0, fd1, fd2, cwdPtr) => {
         const argv = argvOf(argvPtr, argc);
         const name = argv[0].split("/").pop();
-        if (!boxModule || !BOX_APPLETS.has(name))
-            return -1;			// unknown command: jsh says "not found"
-        const cwdDir = dirAt(split(cwdPtr ? cstr(cwdPtr) : ""));
+        const cwdParts = split(cwdPtr ? cstr(cwdPtr) : "");
+        const cwdDir = dirAt(cwdParts);
         const out = fd1 < 0 ? 1 : fd1, err = fd2 < 0 ? 2 : fd2;
         // Share jsh's terminal streams, and for a redirect its open file; a bare
         // standard input is left empty so a filter does not read the session
         // script. The "." preopen is the shell's cwd, so paths resolve as jsh's.
         const stdin = (fd0 >= 3 && wasi.fds[fd0]) ? wasi.fds[fd0]
             : new OpenFile(new File([]));
-        const fds = [
-            stdin, wasi.fds[out], wasi.fds[err],
-            new PreopenDirectory(".", cwdDir.contents),
-        ];
-        const child = new WASI(argv, [], fds, { debug: false });
-        try {
-            const inst = new WebAssembly.Instance(boxModule, {
-                wasi_snapshot_preview1: child.wasiImport,
-            });
-            return child.start(inst) | 0;
-        } catch (e) {
-            if (e instanceof WASIProcExit)
-                return e.code;
-            wasi.fds[err].fd_write(enc.encode(name + ": " + e.message + "\n"));
+
+        // Instantiate a compiled Module as a child sharing the shell's terminal
+        // and current directory, and return its exit status.
+        const launch = (module) => {
+            const fds = [
+                stdin, wasi.fds[out], wasi.fds[err],
+                new PreopenDirectory(".", cwdDir.contents),
+            ];
+            const child = new WASI(argv, [], fds, { debug: false });
+            try {
+                const inst = new WebAssembly.Instance(module, {
+                    wasi_snapshot_preview1: child.wasiImport,
+                });
+                return child.start(inst) | 0;
+            } catch (e) {
+                if (e instanceof WASIProcExit)
+                    return e.code;
+                wasi.fds[err].fd_write(enc.encode(name + ": " + e.message + "\n"));
+                return 1;
+            }
+        };
+
+        // A built-in utility from box's /bin.
+        if (boxModule && BOX_APPLETS.has(name))
+            return launch(boxModule);
+        // Otherwise a wasm program sitting in the sandbox filesystem, compiled to
+        // a Module up front (it cannot be compiled synchronously here).
+        const file = fileAt(argv[0], cwdParts);
+        if (file && isWasm(file.data)) {
+            const mod = userModules.get(sigOf(file.data));
+            if (mod)
+                return launch(mod);
+            wasi.fds[err].fd_write(
+                enc.encode(name + ": wasm program not loaded in this demo\n"));
             return 1;
         }
+        return -1;			// unknown command: jsh says "not found"
     };
     return { run, setMemory: (m) => { mem = m; } };
 }
@@ -230,7 +324,7 @@ function makeBin(wasi) {
 function initialFS() {
     const enc = new TextEncoder();
     const f = (s) => new File(enc.encode(s));
-    return new Map([
+    const m = new Map([
         ["README", f(
             "jsh, compiled to WebAssembly, running in your browser.\n" +
             "Its /bin is the real jsh utility suite, built to one wasm module.\n" +
@@ -242,6 +336,12 @@ function initialFS() {
             "the tide is full the moon lies fair\n" +
             "upon the straits\n")],
     ]);
+    // A sample external program carried in as a file: a WASI module the shell can
+    // run (try "./hello there"). Its bytes are copied so a replay cannot mutate
+    // the shared buffer the module was compiled from.
+    if (sampleBytes)
+        m.set("hello", new File(sampleBytes.slice()));
+    return m;
 }
 
 // Run the whole session script in a fresh jsh.wasm, returning jsh's output and

@@ -52,8 +52,12 @@
             <code>sed</code>, <code>wc</code>, <code>sort</code>,
             <code>cut</code>, <code>head</code>, <code>tail</code>,
             <code>tr</code>, <code>cp</code>, <code>mv</code>, <code>mkdir</code>
-            and more; <code>sleep</code> is left out (it would freeze the page),
-            and any name it does not carry is reported as not found.</li>
+            and more; <code>sleep</code> is left out (it would freeze the page).
+            A name <code>/bin</code> does not carry is then looked up as a file:
+            a WebAssembly program in the sandbox runs too (try
+            <code>./hello there</code>), so a program built elsewhere and carried
+            in as a file runs the same way. Any other name is reported as not
+            found.</li>
         <li>A quoted string must open and close on the same line. jsh does not
             continue a string across lines, so a newline or a trailing
             backslash inside <code>"..."</code> or <code>'...'</code> is not a

@@ -6,6 +6,7 @@
 /jsh-applets.wasm
 /docs/jsh.wasm
 /docs/box.wasm
+/docs/hello.wasm
 /jsh-jos
 /jsh-skjegg
 /jsh-*.tar.gz

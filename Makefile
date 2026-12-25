@@ -227,6 +227,8 @@ demo: $(SRC) plat-wasi.c $(HDR) cmd/box.c $(CMD_LIB) cmd/platx-wasi.c $(CMD_HDR)
 	    -o docs/box.wasm cmd/box.c $(CMD_LIB) cmd/platx-wasi.c plat-wasi.c \
 	    $(BOXOBJ)/*.o $(LIBS_wasi)
 	@echo "built docs/box.wasm (the demo's multi-call /bin)"
+	$(CC_wasi) $(CSTD) $(CFLAGS) -o docs/hello.wasm docs/hello.c
+	@echo "built docs/hello.wasm (a sample external program for the demo)"
 
 # Experimental: a single jsh-applets.wasm that runs the cmd suite in-process,
 # so a plain wasmtime (no host import, no second module) runs ls, cat, grep and

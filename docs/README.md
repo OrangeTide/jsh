@@ -5,7 +5,10 @@ type a jsh script, it runs in a fresh WebAssembly sandbox with the script on
 standard input, and its output is shown. WASI itself cannot start another
 program, so the demo gives jsh a `/bin`: the real jsh utility suite, compiled to
 one WebAssembly module (`box.wasm`), so `ls`, `cat`, `grep`, `wc`, `sort`,
-`sed`, `cut` and the rest actually run (see the design note below).
+`sed`, `cut` and the rest actually run (see the design note below). A name the
+`/bin` does not carry is looked up as a file: a WebAssembly program in the
+sandbox runs too, so a program built elsewhere and carried in as a file runs the
+same way. The demo seeds one such program, `hello`; try `./hello there`.
 
 Each run is a fresh shell, so variables and files do not carry between runs.
 Because GitHub Pages cannot send the COOP/COEP headers a `SharedArrayBuffer`
@@ -21,13 +24,16 @@ once, the way piping a script into a shell does.
   for local preview, `make demo` writes it here.
 - `box.wasm` -- the `/bin`: the cmd suite (`cmd/box.c` dispatching on `argv[0]`)
   built to one module; also not committed, also written by `make demo`.
+- `hello.c` -- a sample external program, not part of jsh. `make demo` builds it
+  to `hello.wasm` (not committed), which the page seeds into the sandbox to show
+  a carried-in wasm program running.
 
 ## Local preview
 
 From the repository root:
 
 ```
-make demo                 # builds docs/jsh.wasm and docs/box.wasm (wasi-sdk)
+make demo                 # builds docs/jsh.wasm, box.wasm, hello.wasm (wasi-sdk)
 ```
 
 Then serve this directory with any static file server (the `.wasm` must be
@@ -51,9 +57,21 @@ directory to that host function. `app.js` instantiates `box.wasm` with those
 arguments, sharing the shell's own terminal streams and its filesystem (a
 preopen set to the shell's current directory, so a command resolves relative
 paths exactly as jsh does and its writes are visible back to the shell). A name
-`box` does not carry makes the bridge return -1, so jsh reports `not found` as
-it would for any missing program. The filesystem is rebuilt on each
-deterministic replay, so nothing persists between runs.
+`box` does not carry is then looked up as a file in the sandbox: if it is a
+`.wasm` program, the bridge instantiates it the same way, so a program compiled
+elsewhere and carried into the filesystem runs under the shell. Only a name that
+is neither makes the bridge return -1, so jsh reports `not found` as it would for
+any missing program. The filesystem is rebuilt on each deterministic replay, so
+nothing persists between runs.
+
+A program's bytes must be compiled to a `WebAssembly.Module` before use, and the
+browser allows synchronous compilation only of tiny modules, while the host call
+is synchronous; so the page compiles the `.wasm` files it knows up front and
+caches each by a signature of its bytes, and the bridge instantiates the cached
+module. Keying on the bytes means a copied or renamed program still runs. The
+demo compiles its seeded `hello` this way; a real upload path would compile on
+the way in. The program must be a WASI `command` built for the same preview1 ABI,
+and, like the shell, it cannot itself spawn a further module.
 
 The `/bin` is one module rather than one `.wasm` per utility on purpose: each
 standalone utility statically links its own copy of libc and the plat seam, so
