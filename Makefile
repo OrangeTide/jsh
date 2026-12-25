@@ -110,7 +110,8 @@ VERSION := $(shell sed -n 's/^#define JSH_VERSION "\([^"]*\)".*@version.*/\1/p' 
 DISTFILES = jsh.c port.h plat-posix.c plat-jos.c plat-skjegg.c plat-win32.c \
             plat-dos.c plat-dos16.c plat-wasi.c Makefile README.md PORTING.md \
             NEWS jsh.1 test.sh test-win32.sh test-dos.sh test-dos16.sh \
-            test-wasi.sh test-cmd-win32.sh test-cmd-dos.sh test-cmd-wasi.sh
+            test-wasi.sh test-cmd-posix.sh test-cmd-win32.sh test-cmd-dos.sh \
+            test-cmd-wasi.sh
 # The cmd/ suite ships under its own subdirectory in the tarball: every source
 # and header (wildcards, so a new utility is picked up), its README and its
 # ignore file. The shell's own plat-*.c, already in DISTFILES, are what the
@@ -126,13 +127,20 @@ DISTNAME  = jsh-$(VERSION)
 #     and the extension plat file cmd/platx-posix.c. Bringing the suite to a
 #     platform is thus its plat-<plat>.c (already needed for jsh) plus a small
 #     cmd/platx-<plat>.c. `make cmd` builds them for the host.
+#     Some utilities only make sense where the platform supports them, so the
+#     list is split: CMDS build everywhere, and CMDS_<plat> adds the ones that
+#     platform's extension seam can offer (ln needs links; chmod, chown, chgrp
+#     and mknod need a POSIX permission, ownership and node model). A platform
+#     builds CMDS plus its own CMDS_<plat>.
 CMDS      = echo cat pwd env true false ls rm mkdir mv cp rmdir wc head \
-            tail cut stat sleep tr grep sed hexdump tee cmp uniq seq \
+            tail cut stat sleep touch tr grep sed hexdump tee cmp uniq seq \
             sort mktemp
+CMDS_posix = ln chmod chown chgrp mknod
+CMDS_wasi  = ln
 CMD_LIB   = cmd/libcmd.c cmd/xgetopt.c
 CMD_PLATX = cmd/platx-posix.c
 CMD_HDR   = cmd/libcmd.h cmd/xgetopt.h cmd/portx.h
-CMD_BINS  = $(addprefix cmd/, $(CMDS))
+CMD_BINS  = $(addprefix cmd/, $(CMDS) $(CMDS_posix))
 
 all: port-posix
 
@@ -156,7 +164,7 @@ CMDEXT_wasi  = .wasm
 
 cmd-%: $(CMD_LIB) $(CMD_HDR) cmd/platx-%.c $(HDR) plat-%.c
 	@mkdir -p cmd/$*
-	@for c in $(CMDS); do \
+	@for c in $(CMDS) $(CMDS_$*); do \
 	    out=cmd/$*/$$c$(CMDEXT_$*); \
 	    echo "  CC   $$out"; \
 	    $(CC_$*) $(CSTD) $(CFLAGS) $(FLAGS_$*) -DPORT_HAVE_GLOB -I. -o $$out \
@@ -174,8 +182,12 @@ port-%: $(SRC) plat-%.c $(HDR)
 test-%: port-%
 	./$(TEST_$*)
 
-# Build and smoke-test the cmd suite for a cross platform. These run the
-# utilities themselves (not the shell), so they are separate from test-<plat>.
+# Build and smoke-test the cmd suite. These run the utilities themselves (not
+# the shell), so they are separate from test-<plat>. test-cmd-posix covers the
+# host-only utilities (chmod, chown, ...) that the cross targets do not build.
+test-cmd-posix: cmd
+	./test-cmd-posix.sh
+
 test-cmd-win32: cmd-win32
 	./test-cmd-win32.sh
 
@@ -236,12 +248,12 @@ uninstall:
 
 install-cmd: cmd
 	mkdir -p $(DESTDIR)$(CMDDIR)
-	for c in $(CMDS); do cp cmd/$$c $(DESTDIR)$(CMDDIR)/$$c; done
+	for c in $(CMDS) $(CMDS_posix); do cp cmd/$$c $(DESTDIR)$(CMDDIR)/$$c; done
 	@echo "installed the cmd utilities in $(DESTDIR)$(CMDDIR)"
 	@echo "put that directory on PATH (or jsh's PATH) to use them"
 
 uninstall-cmd:
-	for c in $(CMDS); do rm -f $(DESTDIR)$(CMDDIR)/$$c; done
+	for c in $(CMDS) $(CMDS_posix); do rm -f $(DESTDIR)$(CMDDIR)/$$c; done
 	-rmdir $(DESTDIR)$(CMDDIR)
 
 clean:
@@ -249,5 +261,6 @@ clean:
 	      $(OUT_dos16) $(OUT_wasi) $(DISTNAME).tar.gz $(CMD_BINS)
 	rm -rf cmd/win32 cmd/dos cmd/dos16 cmd/wasi
 
-.PHONY: all cmd test test-cmd-win32 test-cmd-dos test-cmd-wasi demo version \
-        release-check dist install uninstall install-cmd uninstall-cmd clean
+.PHONY: all cmd test test-cmd-posix test-cmd-win32 test-cmd-dos test-cmd-wasi \
+        demo version release-check dist install uninstall install-cmd \
+        uninstall-cmd clean

@@ -45,7 +45,7 @@ either.
 - One `.c` per utility: `echo`, `cat`, `pwd`, `env`, `true`, `false`, `ls`,
   `rm`, `mkdir`, `mv`, `cp`, `rmdir`, `wc`, `head`, `tail`, `cut`, `stat`,
   `sleep`, `tr`, `grep`, `sed`, `hexdump`, `tee`, `cmp`, `uniq`, `seq`,
-  `sort`, `mktemp`.
+  `sort`, `mktemp`, `touch`, `ln`, `chmod`, `chown`, `chgrp`, `mknod`.
 
 ## Building
 
@@ -92,21 +92,24 @@ report a mode of zero, as `portx.h` allows for a platform without permissions.
 
 ## Testing
 
-The host suite is exercised by `make test` through the shell's own cases. The
-cross builds have their own smoke tests, which run the utilities themselves
-rather than the shell:
+Each build has its own smoke test that runs the utilities themselves rather than
+the shell (the shell's own `make test` does not reach them):
 
 ```
+make test-cmd-posix     # the host build, run directly
 make test-cmd-win32     # builds cmd-win32, runs it under wine
 make test-cmd-dos       # builds cmd-dos, runs it under dosbox
 make test-cmd-wasi      # builds cmd-wasi, runs it under wasmtime
 ```
 
-Each drives the whole suite against fixed inputs and checks the output and the
-filesystem effects: the byte and line counts, cut and head and tail, the
-directory reader (`ls`), `stat`, and the extension-seam mutators (`mkdir`, `mv`,
-`cp`, `rm`, `rmdir`, `sleep`). They skip cleanly when the toolchain or the
-emulator is missing. The DOS test works around two dosbox COMMAND.COM quirks:
+The cross tests drive the whole suite against fixed inputs and check the output
+and the filesystem effects: the byte and line counts, cut and head and tail,
+grep and sed and tr and sort, the directory reader (`ls`), `stat`, and the
+extension-seam mutators (`mkdir`, `mv`, `cp`, `rm`, `rmdir`, `sleep`, `touch`,
+and `ln` where built). The host test, `test-cmd-posix`, covers the utilities no
+cross target builds: `chmod`, `chown`, `chgrp`, `mknod`, and the links. All skip
+cleanly when the toolchain or the emulator is missing. The DOS test works around
+two dosbox COMMAND.COM quirks:
 it runs the utilities by bare name because a typed `name.exe` is mis-tokenized,
 and it copies `echo`, `mkdir` and `rmdir` under non-clashing names because those
 are COMMAND.COM builtins that would otherwise shadow the externals.
@@ -136,11 +139,20 @@ string, not a regular expression.
 From `portx.h` (the extension seam): `mkdir` uses `portx_mkdir`, `mv` uses
 `portx_rename`, `rmdir` uses `portx_rmdir`, `stat` and `ls -l` use `portx_stat`
 (a richer file-stat than the shell's `port_filestat`, which returns only a
-predicate bitmask for the test builtin), and `sleep` uses `portx_sleep`. The
-shell's `port_remove` unlinks a file and will not remove a directory, so
-directory removal is the utilities' own. `libcmd` renders a mode string
-("drwxr-xr-x") and a UTC "YYYY-MM-DD HH:MM" time from a `portx_stat`, so both
-utilities format the same way with no locale or timezone.
+predicate bitmask for the test builtin), `sleep` uses `portx_sleep`, `touch`
+uses `portx_touch`, `ln` uses `portx_link`/`portx_symlink`, `chmod` uses
+`portx_chmod`, `chown` and `chgrp` use `portx_chown`, and `mknod` uses
+`portx_mknod`. The shell's `port_remove` unlinks a file and will not remove a
+directory, so directory removal is the utilities' own. `libcmd` renders a mode
+string ("drwxr-xr-x") and a UTC "YYYY-MM-DD HH:MM" time from a `portx_stat`, so
+both utilities format the same way with no locale or timezone.
+
+Not every platform can offer every utility, so the suite builds only the ones a
+platform supports (the Makefile's per-platform `CMDS` lists). `touch` builds
+everywhere; `ln` needs links, so it builds on POSIX and WASI; `chmod`, `chown`,
+`chgrp` and `mknod` need a POSIX permission, ownership and node model, so they
+build on POSIX only. `chown` and `chgrp` take a numeric id (no name lookup), and
+device nodes from `mknod` need privilege even there.
 
 ## Startup
 

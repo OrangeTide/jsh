@@ -117,6 +117,17 @@ mkname=$(W "$B/mktemp.wasm" 2>/dev/null)
 { [ -n "$mkname" ] && ls jsht*.tmp >/dev/null 2>&1; } \
     && pass=$((pass + 1)) || { fail=$((fail + 1)); echo 'FAIL: mktemp'; }
 
+# touch creates a file; ln makes a hard and a symbolic link (WASI has both).
+rm -f tchd
+W "$B/touch.wasm" tchd >/dev/null 2>&1
+[ -f tchd ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo 'FAIL: touch'; }
+rm -f lnsrc lnhard lnsym
+: > lnsrc
+W "$B/ln.wasm" lnsrc lnhard >/dev/null 2>&1
+[ -f lnhard ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo 'FAIL: ln'; }
+W "$B/ln.wasm" -s lnsrc lnsym >/dev/null 2>&1
+[ -L lnsym ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo 'FAIL: ln -s'; }
+
 # stat reports type and size the same way everywhere; WASI has no permission
 # bits (the mode reads as zero), so match only the stable parts.
 st=$(W "$B/stat.wasm" data.txt 2>/dev/null)

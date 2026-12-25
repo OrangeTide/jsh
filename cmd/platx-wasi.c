@@ -11,9 +11,10 @@
 
 #include "portx.h"
 
-#include <stdio.h>      /* rename */
+#include <stdio.h>      /* rename, fopen */
 #include <sys/stat.h>   /* mkdir, lstat */
-#include <unistd.h>     /* rmdir, sleep */
+#include <unistd.h>     /* rmdir, sleep, link, symlink */
+#include <utime.h>      /* utime */
 
 int
 portx_mkdir(const char *path)
@@ -69,4 +70,26 @@ portx_sleep(unsigned seconds)
     /* sleep returns the seconds left if a signal cut it short; finish them. */
     while (seconds > 0)
         seconds = sleep(seconds);
+}
+
+int
+portx_touch(const char *path)
+{
+    FILE *f = fopen(path, "ab");     /* create if absent, do not truncate */
+
+    if (f != NULL)
+        fclose(f);
+    return utime(path, NULL);        /* set atime and mtime to now */
+}
+
+int
+portx_link(const char *oldpath, const char *newpath)
+{
+    return link(oldpath, newpath);
+}
+
+int
+portx_symlink(const char *target, const char *newpath)
+{
+    return symlink(target, newpath);
 }

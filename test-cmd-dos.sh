@@ -38,7 +38,7 @@ cp cmd/dos/echo.exe  "$run/necho.exe"
 cp cmd/dos/mkdir.exe "$run/xmkdir.exe"
 cp cmd/dos/rmdir.exe "$run/xrmdir.exe"
 for u in cat pwd env true false ls rm mv cp wc head tail cut stat sleep \
-         tr grep sed hexdump tee cmp uniq seq sort mktemp; do
+         tr grep sed hexdump tee cmp uniq seq sort mktemp touch; do
     cp "cmd/dos/$u.exe" "$run/$u.exe"
 done
 cp "$WATCOM/binw/dos4gw.exe" "$run/"
@@ -110,6 +110,7 @@ cmp cmpa.txt cmpb.txt > o26.txt
 necho y > cmpb.txt
 cmp cmpa.txt cmpb.txt > o27.txt
 mktemp > o28.txt
+touch tchd.txt
 sleep 1
 xmkdir rd
 xrmdir rd
@@ -204,6 +205,13 @@ if [ -n "$(out O28.TXT)" ] && ls "$run"/[Jj][Ss][Hh][Tt]*.[Tt][Mm][Pp] >/dev/nul
     pass=$((pass + 1))
 else
     fail=$((fail + 1)); echo 'FAIL: mktemp'
+fi
+
+# touch creates a file (the one portx mutator DOS supports).
+if ls "$run"/[Tt][Cc][Hh][Dd].[Tt][Xx][Tt] >/dev/null 2>&1; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo 'FAIL: touch'
 fi
 
 # rmdir removed the empty directory: it is gone on the host (any case).

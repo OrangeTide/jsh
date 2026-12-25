@@ -112,6 +112,11 @@ mkname=$(wine "$B/mktemp.exe" 2>/dev/null)
 { [ -n "$mkname" ] && ls jsht*.tmp >/dev/null 2>&1; } \
     && pass=$((pass + 1)) || { fail=$((fail + 1)); echo 'FAIL: mktemp'; }
 
+# touch creates a file (the one portx mutator Win32 supports).
+rm -f tchd
+wine "$B/touch.exe" tchd >/dev/null 2>&1
+[ -f tchd ] && pass=$((pass + 1)) || { fail=$((fail + 1)); echo 'FAIL: touch'; }
+
 # stat reports type and size the same way on every platform; the permission
 # bits differ by OS, so match only the stable parts.
 st=$(wine "$B/stat.exe" data.txt 2>/dev/null)

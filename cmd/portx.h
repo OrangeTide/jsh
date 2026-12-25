@@ -69,4 +69,34 @@ int portx_stat(const char *path, struct portx_stat *st);
  * elapsed. A platform with no clock may return at once. */
 void portx_sleep(unsigned seconds);
 
+/*
+ * The calls below back utilities that only some platforms can offer, so a
+ * platform builds only the utilities it supports (the Makefile's per-platform
+ * CMDS lists) and its platx file defines only those calls. touch works
+ * everywhere; the links are POSIX and WASI; the ownership, permission and node
+ * calls are POSIX only. A platx file that does not build a given utility need
+ * not define its call.
+ */
+
+/* Create path if it is absent and set its modification time to now. Returns 0
+ * on success, <0 on error. Every platform can do this. */
+int portx_touch(const char *path);
+
+/* Create a hard link newpath to oldpath. <0 on error. */
+int portx_link(const char *oldpath, const char *newpath);
+
+/* Create a symbolic link newpath holding the string target. <0 on error. */
+int portx_symlink(const char *target, const char *newpath);
+
+/* Set the low-nine permission bits of path. <0 on error. */
+int portx_chmod(const char *path, unsigned mode);
+
+/* Set the owner and group of path by numeric id; a negative id leaves that one
+ * unchanged. <0 on error. Names are not resolved; the caller passes numbers. */
+int portx_chown(const char *path, long uid, long gid);
+
+/* Create a node: type is PORTX_T_FIFO, PORTX_T_CHR or PORTX_T_BLK, and major
+ * and minor are used only for the two device types. <0 on error. */
+int portx_mknod(const char *path, int type, int major, int minor);
+
 #endif /* JSH_PORTX_H */

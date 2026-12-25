@@ -3,9 +3,10 @@
 #include "portx.h"
 
 #include <direct.h>     /* mkdir, rmdir */
-#include <stdio.h>      /* rename */
+#include <stdio.h>      /* rename, fopen */
 #include <sys/stat.h>   /* stat */
 #include <unistd.h>     /* sleep */
+#include <utime.h>      /* utime */
 
 int
 portx_mkdir(const char *path)
@@ -53,4 +54,14 @@ void
 portx_sleep(unsigned seconds)
 {
     sleep(seconds);
+}
+
+int
+portx_touch(const char *path)
+{
+    FILE *f = fopen(path, "ab");     /* create if absent, do not truncate */
+
+    if (f != NULL)
+        fclose(f);
+    return utime(path, NULL);        /* set atime and mtime to now */
 }
