@@ -86,6 +86,7 @@ main(int argc, char **argv)
     struct cmd_in in;
 
     port_init();
+    opt_n = opt_v = opt_i = opt_c = 0;	/* reset for an in-process re-run */
     while ((c = xgetopt(argc, argv, "nvic")) != -1) {
         switch (c) {
         case 'n': opt_n = 1; break;

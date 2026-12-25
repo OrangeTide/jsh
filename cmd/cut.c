@@ -144,6 +144,7 @@ main(int argc, char **argv)
     struct cmd_in in;
 
     port_init();
+    mode = 0; delim = '\t'; nranges = 0;	/* reset for an in-process re-run */
     while ((c = xgetopt(argc, argv, "c:d:f:")) != -1) {
         switch (c) {
         case 'd':

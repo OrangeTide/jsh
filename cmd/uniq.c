@@ -60,6 +60,7 @@ main(int argc, char **argv)
     int c, rc = 0;
 
     port_init();
+    opt_c = opt_d = opt_u = 0;	/* reset for an in-process re-run */
     while ((c = xgetopt(argc, argv, "cdu")) != -1) {
         switch (c) {
         case 'c': opt_c = 1; break;
