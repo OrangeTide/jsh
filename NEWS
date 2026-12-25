@@ -1,5 +1,18 @@
 NEWS -- user-visible changes in jsh
 
+Unreleased
+
+- An experimental WASI build runs the cmd suite in-process, so a plain wasmtime
+  with no host import and no second module runs ls, cat, grep and the rest.
+  "make port-wasi-applets" links the utilities into the shell (plat-wasi.c built
+  with PORT_BUILTIN_APPLETS) and runs one by calling its main directly, since
+  WASI cannot spawn; a pipeline stages through a temporary file and an external
+  command's redirects work, with no dup2 the platform lacks. "make test-applets"
+  smoke-tests it under wasmtime. The plain WASI build is unchanged and still
+  reports an external command as not found. The utilities that keep their own
+  state (grep, uniq, sed, cut, sort) now reset it at startup, so running one
+  more than once in the same shell behaves as a fresh process would.
+
 1.5.0 (2026-12-24)
 
 - The cmd suite now also cross-builds for WASI ("make cmd-wasi"), making each
