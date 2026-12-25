@@ -64,15 +64,6 @@
  *                     "c:/bin" are the same directory. Left unset, the compare
  *                     is case-sensitive (POSIX).
  *
- *   PORT_CAPTURE_STREAM  Set it where the platform has no dup/dup2 to save fd 1
- *                     and restore it (WASI). jsh then captures a $(...) body and
- *                     an output redirect of a builtin by retargeting its stdout
- *                     stream (jout) to a memory stream or a file, rather than
- *                     rebinding fd 1. Since such a platform also cannot spawn, a
- *                     builtin's output is the only output there is to capture.
- *                     Use it with PORT_INHERIT_FDS. Input redirects and targets
- *                     other than stdout are not supported under it.
- *
  *   PORT_HAVE_GLOB    Set it where the platform can list a directory, so jsh
  *                     expands the pathname patterns *, ? and [...] on the
  *                     command line against the filesystem. It then needs the
@@ -83,10 +74,11 @@
  *
  * jsh.c also uses one derived macro, PORT_SELF_FD_REBIND, set below whenever the
  * shell can rebind its own fd and have a child see the change (fork, or
- * inherited fds). It selects the in-process redirection strategy: dup2 the
- * shell's own fd for a redirected builtin and for a $(compound list) body, or,
- * when it is unset, route a spawned child's output through port_cmdsub_out and
- * leave an in-process builtin unredirected.
+ * inherited fds). It means the platform has a working dup2, so jsh applies an
+ * external command's redirect to its own fds around the command; when it is
+ * unset, a redirect reaches a spawned child only through the fd map passed to
+ * port_spawn. Either way an in-shell command's output capture goes through the
+ * port_cap_begin/port_cap_end seam, which hides the mechanism.
  */
 
 #ifndef JSH_PORT_H
@@ -293,16 +285,6 @@ int         port_waitpid(port_handle pid, int *ws);   /* blocking; <0 on error *
 port_handle port_spawn(char **argv, const int fds[3], char **env);
 int         port_wait(port_handle h, int *ws);
 
-/*
- * When PORT_SELF_FD_REBIND is unset, jsh cannot dup2 its own fd 1 onto a pipe
- * to capture a $(compound list). It instead calls this before running such a
- * body: a spawned child whose slot 1 would be the shell's own fd 1 is sent to
- * fd instead. Pass -1 to clear it. A no-op where self-rebind is available.
- */
-#ifndef PORT_SELF_FD_REBIND
-void port_cmdsub_out(int fd);
-#endif
-
 #endif /* PORT_HAVE_FORK */
 
 /* Reap a finished background child without blocking. Returns 1 and fills *ws
@@ -332,14 +314,16 @@ int port_kill(port_handle h, int status);
 char *port_tmpname(char *buf, int cap);
 int   port_remove(const char *path);
 
-#ifdef PORT_SELF_FD_REBIND
 /*
- * Capture the shell's standard output while it runs a $(...) body, so the shell
- * needs no per-platform code for it. The caller runs the body with its builtin
- * output stream (jout) pointed at the returned FILE*; a command the body starts
- * sends its stdout to the same place. The port chooses the mechanism: rebind
- * fd 1 onto a temporary file where it can (so a started child is captured too),
- * or a memory stream where it has no dup2 (WASI). Nestable (LIFO).
+ * Capture the output of an in-shell command: a $(...) body, or a builtin or
+ * function whose stdout a redirect sends to a file. Every platform implements
+ * this, so the shell needs no per-platform code for it. The caller runs the
+ * command with its builtin output stream (jout) pointed at the returned FILE*;
+ * a command the body spawns sends its stdout to the same place. The port
+ * chooses the mechanism: rebind fd 1 onto the file where it has dup2 (so a
+ * spawned child is captured too), swap in a memory stream where it has none
+ * (WASI), or route both the shell's output and a spawned child's output to one
+ * sink on an fd-map model (skjegg). Nestable (LIFO).
  *
  *   port_cap_begin starts a capture to a temporary buffer when path is NULL, or
  *     to the file at path (append chooses truncate vs append) otherwise. It
@@ -351,6 +335,5 @@ int   port_remove(const char *path);
  */
 FILE *port_cap_begin(const char *path, int append);
 int   port_cap_end(FILE *stream, char **buf);
-#endif
 
 #endif /* JSH_PORT_H */

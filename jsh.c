@@ -569,12 +569,13 @@ static struct func *func_head;
 static int last_status; /* holds most recent exit status from execute_tree */
 
 /*
- * Builtin output goes through jout, which is normally stdout. A
- * PORT_CAPTURE_STREAM platform (one with no dup/dup2 to save and restore fd 1,
- * such as WASI) retargets jout to a memory stream while it captures a $(...)
- * body or redirects a builtin to a file, so the capture needs no descriptor
- * juggling. jout stays stdout everywhere else, so the fd-level redirect the
- * other platforms use still works unchanged.
+ * Builtin output goes through jout, which is normally stdout. While the shell
+ * captures the output of a $(...) body or sends a builtin's output to a file,
+ * it points jout at the stream port_cap_begin returns. On a platform with dup2
+ * that stream is stdout itself (fd 1 is rebound onto the capture, so a command
+ * the body spawns is captured too); on one without dup2 (WASI) it is a memory
+ * stream or file the builtin writes to directly. Either way the shell needs no
+ * descriptor juggling of its own.
  */
 static FILE *jout;
 static int silent_command_count; /* 0 = show return status */
@@ -3025,17 +3026,19 @@ capture_command(const char *text)
     out = arena_alloc(CMDSUB_MAX);
     out[0] = '\0';
 
-    /* Flush pending builtin output to the real stdout before capture rebinds
+    /* Flush pending builtin output to the real stdout before the capture rebinds
      * fd 1 (or swaps jout), so earlier output cannot leak into this body's. */
     fflush(jout);
 
-#ifdef PORT_SELF_FD_REBIND
     /*
-     * Run the body with the shell's standard output sent to a capture buffer the
-     * port provides, then copy the bytes back. port_cap_begin hides whether it
-     * rebinds fd 1 (so a command the body spawns is captured too) or retargets
-     * the output stream where the platform has no dup2 (WASI); jsh needs no
-     * per-platform code here.
+     * Run the body in the shell's own process (so it sees the shell's functions
+     * and variables) with its output sent to a capture buffer the port provides,
+     * then copy the bytes back. port_cap_begin hides the mechanism: it rebinds
+     * fd 1 onto a temporary file where the platform has dup2 (so a command the
+     * body spawns is captured too), swaps the jout stream for a memory stream
+     * where it has no dup2 (WASI), or routes both the shell's output and a
+     * spawned child's output to one sink on an fd-map model (skjegg). jsh needs
+     * no per-platform code here.
      */
     {
         FILE *cap = port_cap_begin(NULL, 0);
@@ -3056,55 +3059,6 @@ capture_command(const char *text)
             free(buf);
         }
     }
-#else
-    /*
-     * No self-rebind: a spawned child's fds come only from the map passed to
-     * port_spawn. Spawn a simple command with its stdout on the pipe, draining
-     * as it writes so a large output never deadlocks. Run a compound body in
-     * place with port_cmdsub_out routing each spawned child's stdout to the
-     * pipe; its output must fit the pipe buffer, since the shell drains after.
-     */
-    {
-        int p[2], r;
-        struct node *inner = tree;
-
-        if (port_pipe(p) < 0)
-            return out;
-        while (inner != NULL && inner->type == N_REDIR)
-            inner = inner->redir.cmd;
-        if (inner != NULL && inner->type == N_CMD) {
-            int base[3] = { -1, -1, -1 };
-            char chunk[512];
-            port_handle h;
-
-            base[1] = p[1];
-            h = spawn_stage(tree, base);
-            port_close(p[1]);
-            while ((r = (int)port_read(p[0], chunk, sizeof chunk)) > 0) {
-                int room = CMDSUB_MAX - 1 - total;
-                if (room > 0) {
-                    int nb = r < room ? r : room;
-                    memcpy(out + total, chunk, (unsigned)nb);
-                    total += nb;
-                }
-            }
-            port_close(p[0]);
-            if (h > 0) {
-                int ws;
-                port_wait(h, &ws);
-            }
-        } else {
-            port_cmdsub_out(p[1]);
-            execute_tree(tree, 0);
-            port_cmdsub_out(-1);
-            port_close(p[1]);
-            while (total < CMDSUB_MAX - 1 &&
-                   (r = (int)port_read(p[0], out + total, CMDSUB_MAX - 1 - total)) > 0)
-                total += r;
-            port_close(p[0]);
-        }
-    }
-#endif /* PORT_SELF_FD_REBIND */
 
     while (total > 0 && out[total - 1] == '\n')
         total--;			/* strip trailing newlines */
@@ -5105,12 +5059,15 @@ spawn(char *argv[], int forked_flag)
  * Flush the shell's own buffered output before a spawned child writes to the
  * same descriptors. Builtins print through C stdio, whose buffer would drain
  * only at exit, after a child's direct writes to the inherited fd 1, so without
- * this a `printf; echo` would come out in the wrong order. The fork model gets
- * the same effect from the flush in port_fork.
+ * this a `printf; echo` would come out in the wrong order. jout is flushed too:
+ * during an output capture it is a separate stream, and a child routed to the
+ * same sink must not overtake the builtin output already written to it. The
+ * fork model gets the same effect from the flush in port_fork.
  */
 static void
 flush_before_spawn(void)
 {
+    fflush(jout);
     fflush(stdout);
     fflush(stderr);
 }
@@ -5341,14 +5298,14 @@ collect_pipe_stages(struct node *n, struct node **stages, int max, int ns)
 }
 #endif
 
-#if defined(PORT_SELF_FD_REBIND) && !defined(PORT_CAPTURE_STREAM)
+#ifdef PORT_SELF_FD_REBIND
 /*
  * Apply one redirect to the shell's own descriptors: open the file and bind it
  * onto the target with dup2. The caller saves and restores the target around
  * this, since it mutates the shell's fds. Used by the fork model (in a forked
  * child, or around a builtin) and by a no-fork platform whose spawned children
- * inherit the shell's descriptors. A PORT_CAPTURE_STREAM platform has no dup2
- * and redirects a builtin through the jout stream instead, so it is left out.
+ * inherit the shell's descriptors. A platform without dup2 captures a builtin's
+ * output through the port seam (see the N_REDIR case) rather than this.
  */
 static int
 do_redir(struct node *n)
@@ -5545,11 +5502,39 @@ is_bare_exec(struct node *n)
 }
 
 /*
+ * redir_captures_inproc - true if n sends an in-shell command's stdout to a
+ * file: its own redirect is an output to stdout ('>' or '>>', with the default
+ * or an explicit fd 1), and the command it wraps is a builtin or a function,
+ * which runs in the shell's own process. Such a redirect is served by the port
+ * capture seam on every platform, so the N_REDIR case handles it with one path
+ * and no per-model code. An external command, a specific other fd, and an input
+ * redirect are left to the process-model branches.
+ */
+static int
+redir_captures_inproc(struct node *n)
+{
+    struct node *c;
+    const char *name;
+
+    if (n->redir.rtype != T_GREAT && n->redir.rtype != T_DGREAT)
+        return 0;
+    if (n->redir.fd >= 0 && n->redir.fd != STDOUT_FILENO)
+        return 0;
+    c = n->redir.cmd;
+    while (c != NULL && c->type == N_REDIR)
+        c = c->redir.cmd;
+    if (c == NULL || c->type != N_CMD || c->cmd.argv[0] == NULL)
+        return 0;
+    name = c->cmd.argv[0];
+    return lookup_builtin(name) >= 0 || findfunc(name) != NULL;
+}
+
+/*
  * exec_apply_permanent - apply the redirections of a bare exec to the shell
  * itself, so they stay in effect for the rest of the input. Returns 0, or 127
  * on an error already reported.
  */
-#if defined(PORT_SELF_FD_REBIND) && !defined(PORT_CAPTURE_STREAM)
+#ifdef PORT_SELF_FD_REBIND
 static int
 exec_apply_permanent(struct node *n)
 {
@@ -5560,24 +5545,27 @@ exec_apply_permanent(struct node *n)
     }
     return 0;
 }
-#elif defined(PORT_CAPTURE_STREAM)
+#else
 static int
 exec_apply_permanent(struct node *n)
 {
-    /* No dup2: only '> file' / '>> file' to stdout, by swapping the jout stream
-     * permanently. Other targets have no stream to retarget here. */
+    /*
+     * No dup2: a permanent output redirect to stdout swaps the jout stream for
+     * good through the port capture seam, which opens the file and (on an
+     * fd-map model) routes a later spawned child's stdout to it too. The stream
+     * is never ended, so the redirect stays for the rest of the input. Other
+     * targets have no stream to retarget here.
+     */
     while (n && n->type == N_REDIR) {
         if ((n->redir.rtype == T_GREAT || n->redir.rtype == T_DGREAT) &&
             (n->redir.fd < 0 || n->redir.fd == STDOUT_FILENO)) {
-            FILE *f = fopen(n->redir.file,
-                            n->redir.rtype == T_DGREAT ? "a" : "w");
+            FILE *f = port_cap_begin(n->redir.file,
+                                     n->redir.rtype == T_DGREAT);
 
             if (f == NULL) {
                 perror(n->redir.file);
                 return 127;
             }
-            if (jout != stdout)
-                fclose(jout);
             jout = f;
         } else {
             fprintf(stderr,
@@ -5587,14 +5575,6 @@ exec_apply_permanent(struct node *n)
         n = n->redir.cmd;
     }
     return 0;
-}
-#else
-static int
-exec_apply_permanent(struct node *n)
-{
-    (void)n;
-    fprintf(stderr, "jsh: exec redirection not supported on this platform\n");
-    return 127;
 }
 #endif
 
@@ -5948,6 +5928,30 @@ execute_tree(struct node *n, int forked_flag)
          * good, rather than to one command: do that and stop. */
         if (is_bare_exec(n))
             return last_status = exec_apply_permanent(n);
+        /*
+         * A builtin or function with its stdout sent to a file runs in the
+         * shell with that output captured through the port seam -- the one
+         * redirect path every platform shares. The port rebinds fd 1 where it
+         * can (so a command the body spawns is captured too) or swaps the
+         * output stream where it has no dup2. Other redirects fall to the
+         * process-model branches below.
+         */
+        if (!forked_flag && redir_captures_inproc(n)) {
+            FILE *save = jout;
+            FILE *cap = port_cap_begin(n->redir.file,
+                                       n->redir.rtype == T_DGREAT);
+
+            if (cap == NULL) {
+                perror(n->redir.file);
+                return last_status = 127;
+            }
+            jout = cap;
+            rc = execute_tree(n->redir.cmd, 0);
+            fflush(jout);	/* push the in-process output to the capture */
+            jout = save;
+            port_cap_end(cap, NULL);
+            return last_status = rc;
+        }
 #ifdef PORT_HAVE_FORK
         if (!forked_flag && is_special_builtin(n)) {
             /* a builtin runs in the shell: save the fd, redirect, run, restore */
@@ -5976,39 +5980,6 @@ execute_tree(struct node *n, int forked_flag)
         }
         if (do_redir(n)) port_child_exit(127);
         return execute_tree(n->redir.cmd, 1);
-#elif defined(PORT_CAPTURE_STREAM)
-        /*
-         * No dup to save and restore fd 1, so an output redirect to stdout
-         * retargets the jout stream to the file for the inner command; a
-         * builtin's output is the only in-process output, since a spawn cannot
-         * run here. Other targets and input redirects have no stream to
-         * retarget and are not supported on this platform.
-         */
-        {
-            int target = n->redir.fd < 0 ?
-                redir_default_fd(n->redir.rtype) : n->redir.fd;
-
-            (void)forked_flag;
-            if ((n->redir.rtype == T_GREAT || n->redir.rtype == T_DGREAT) &&
-                target == STDOUT_FILENO) {
-                FILE *save = jout;
-                FILE *f = fopen(n->redir.file,
-                                n->redir.rtype == T_DGREAT ? "a" : "w");
-
-                if (f == NULL) {
-                    perror(n->redir.file);
-                    return last_status = 127;
-                }
-                jout = f;
-                rc = execute_tree(n->redir.cmd, 0);
-                fflush(jout);
-                jout = save;
-                fclose(f);
-                return last_status = rc;
-            }
-            fprintf(stderr, "jsh: only '> file' output redirection works here\n");
-            return last_status = 127;
-        }
 #elif defined(PORT_SELF_FD_REBIND)
         /*
          * No fork, but the shell can rebind its own fds and a spawned child
@@ -6044,9 +6015,11 @@ execute_tree(struct node *n, int forked_flag)
          * No fork and no fd inheritance: a child's descriptors come only from
          * the map passed to port_spawn. Collect the redirect chain into that
          * map and spawn the inner command. A redirect wraps only a simple
-         * command. A builtin or function runs in the shell and cannot have its
-         * in-process output redirected, so run it unredirected rather than
-         * truncate the target as a side effect.
+         * command. A builtin or function sending its stdout to a file was
+         * handled by the capture seam above; a builtin or function reaching
+         * here has an input or non-stdout redirect that this model, lacking
+         * dup2, cannot apply to an in-shell command, so run it unredirected
+         * rather than truncate the target as a side effect.
          */
         {
             struct node *inner = n;

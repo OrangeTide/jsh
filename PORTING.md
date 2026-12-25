@@ -70,17 +70,17 @@ the top of `port.h`; in brief:
 | `PORT_HAVE_KILL` | the platform has a working `port_kill`, so jsh builds a `kill` built-in; without it `kill` is not a built-in and resolves as an external command |
 | `PORT_PATH_SEP` | the PATH entry separator as a char constant; defaults to `':'`, a DOS or Windows port sets `';'` |
 | `PORT_PATH_NOCASE` | the filesystem ignores case, so the `path` built-in compares PATH entries case-insensitively; set on DOS and Windows |
-| `PORT_CAPTURE_STREAM` | the platform has no `dup`/`dup2` to save and restore fd 1 (WASI), so jsh redirects a builtin's output to a file through its stdout stream (`jout`), not by rebinding fd 1; a `$(...)` body goes through the `port_cap_*` seam instead, so this macro no longer governs it; use it with `PORT_INHERIT_FDS` |
 | `PORT_HAVE_GLOB` | the platform can list a directory, so jsh expands the pathname patterns `*`, `?` and `[...]`; it then needs the `port_opendir` / `port_readdir` / `port_closedir` seam. Left unset, globbing is compiled out and a pattern passes through literally |
 
 One derived macro, `PORT_SELF_FD_REBIND`, is set automatically when the shell
 can rebind its own fd and have a child see it (fork, or `PORT_INHERIT_FDS`). It
-selects where command substitution is captured: a `PORT_SELF_FD_REBIND`
-platform runs a `$(compound list)` body in place and captures it through the
-`port_cap_begin`/`port_cap_end` seam (which rebinds fd 1 onto a temporary file,
-or uses a memory stream where it has no `dup2`); when the macro is unset, a
-child's output routes through `port_cmdsub_out` instead, and an in-process
-builtin is left unredirected.
+means the platform has a working `dup2`: jsh applies an external command's
+redirect to its own fds around the command, and the child inherits it. When the
+macro is unset (the fd-map model), a redirect reaches a spawned child only
+through the fd map passed to `port_spawn`. Either way, the output of an in-shell
+command (a `$(...)` body, or a builtin or function whose stdout a redirect sends
+to a file) is captured through the one `port_cap_begin`/`port_cap_end` seam, so
+jsh.c has a single path for it with no per-model branches.
 
 ## The seam
 
@@ -123,13 +123,15 @@ builtin is left unredirected.
   `port_open_write`/`port_open_read`. The here-document opens the file for
   reading and removes it at once, so where the system allows deleting an open
   file nothing is left behind.
-- **Output capture** (only where `PORT_SELF_FD_REBIND` is set): `port_cap_begin`
-  and `port_cap_end`, which capture a `$(...)` body's output so jsh needs no
-  per-platform code for it. `port_cap_begin` returns the stream to run the body
-  against and `port_cap_end` hands back the captured bytes. A platform with
-  `dup2` rebinds fd 1 onto a temporary file (so a command the body spawns is
-  captured too); WASI, which has no `dup2`, uses a memory stream. See the header
-  for the exact contract.
+- **Output capture** (every plat): `port_cap_begin` and `port_cap_end`, which
+  capture the output of an in-shell command (a `$(...)` body, or a builtin or
+  function whose stdout a redirect sends to a file) so jsh needs no per-platform
+  code for it. `port_cap_begin` returns the stream to run the command against
+  and `port_cap_end` hands back the captured bytes (for a `$(...)`) or discards
+  them (for a redirect). A platform with `dup2` rebinds fd 1 onto the file (so a
+  command the body spawns is captured too); an fd-map platform without `dup2`
+  (WASI, skjegg) points the stream and a spawned child's stdout at one file
+  instead. See the header for the exact contract.
 - **Directory listing** (only where `PORT_HAVE_GLOB` is set): `port_opendir`,
   `port_readdir`, `port_closedir`. They back command-line globbing and wrap the
   platform's directory reader (`opendir`/`readdir` on POSIX and WASI).
@@ -143,18 +145,17 @@ builtin is left unredirected.
   non-exec shell fallback live here), `port_child_exit`, `port_waitpid`.
   `port_child_exec` takes the child's environment (the NULL-terminated
   "NAME=VALUE" array the shell built) and execs with it.
-- **Process (spawn model)**: `port_spawn`, `port_wait`, and, when
-  `PORT_SELF_FD_REBIND` is unset, `port_cmdsub_out`. `port_spawn` also takes the
-  child's environment; a platform whose spawn cannot carry one may ignore it,
-  and then `export` does not reach the child (as on JOS and skjegg).
+- **Process (spawn model)**: `port_spawn` and `port_wait`. `port_spawn` also
+  takes the child's environment; a platform whose spawn cannot carry one may
+  ignore it, and then `export` does not reach the child (as on JOS and skjegg).
+  On the fd-map model a redirect reaches the child only through the `fds` map
+  `port_spawn` is handed.
 - **Both**: `port_reap_nohang` (background reap, may be a no-op), and
   `port_kill` only when the platform sets `PORT_HAVE_KILL` (see below).
 
 A plat file defines only the functions its model uses. The spawn-model files
-need not define `port_fork`/`port_child_*`/`port_waitpid`; a self-rebind
-platform defines `port_cap_begin`/`port_cap_end` and not `port_cmdsub_out`,
-while a platform without self-rebind defines `port_cmdsub_out` and not the
-capture pair.
+need not define `port_fork`/`port_child_*`/`port_waitpid`; every plat defines
+`port_cap_begin`/`port_cap_end`.
 
 ## The extension seam for the cmd suite
 
@@ -187,9 +188,9 @@ these names, either through the usual headers or, under
 - character classes: `isdigit`, `isalpha`, `isalnum`
 - control: `exit`, `atexit`, `abort`, `setjmp`, `longjmp` (and `jmp_buf`)
 
-A `PORT_CAPTURE_STREAM` platform needs a little more of `<stdio.h>`, since it
-works through streams rather than descriptors: `open_memstream` for the
-`port_cap_begin` capture, and `fopen`/`fclose` for a builtin's output redirect.
+A platform without `dup2` captures output through a stream rather than
+descriptors, so it needs a little more of `<stdio.h>`: `fopen`/`fileno` for the
+`port_cap_begin` capture file and `fclose` to end it.
 
 Everything else the shell needs from the system, including the whole process
 model, the console, files, pipes and the environment, is reached through the
@@ -286,9 +287,10 @@ compile in this repository; it is built and tested in the skjegg tree, whose
 `run-jsh.sh` pairs this file with `jsh.c` against the fs-interpose libc and runs
 the demo under skj-run. Spawn model with an explicit fd map: a child inherits no
 descriptors, so its 0/1/2 come from an `{gfd, dst}` map the shell fills from its
-own fds, a pipe, or a redirect, and `PORT_SELF_FD_REBIND` is unset, so a `$(...)`
-body captures through `port_cmdsub_out` rather than a dup2 the model lacks.
-Lessons:
+own fds, a pipe, or a redirect, and `PORT_SELF_FD_REBIND` is unset, so an
+in-shell command's output is captured through `port_cap_begin`/`port_cap_end`
+(a temporary file whose descriptor a spawned child's stdout also joins) rather
+than a dup2 the model lacks. Lessons:
 
 - The console is cooked and the guest has no `isatty`: skj-run binds fd 0 to a
   file, a pipe or the host console, and the sandbox cannot tell which.
@@ -395,7 +397,7 @@ jsh compiled for `wasm32-wasi` runs under a WASI runtime such as wasmtime, or in
 a browser through a WASI shim. `make port-wasi` builds `jsh.wasm` with the
 wasi-sdk clang (set `WASI_SDK` if it is not at `$(HOME)/wasi-sdk`), and
 `make test-wasi` runs the smoke suite under wasmtime. This is the port that
-exercises the no-process-creation degrade and the `PORT_CAPTURE_STREAM` path.
+exercises the no-process-creation degrade and the no-`dup2` output capture.
 Lessons:
 
 - WASI preview1 has no fork and no spawn or exec. `port_spawn` therefore cannot
@@ -405,12 +407,16 @@ Lessons:
   graceful degrade the JOS and skjegg ports show, taken to its limit.
 - WASI has no fd-copy primitive. `dup` and `dup2` are not in wasi-libc (the only
   fd call, `fd_renumber`, is a move whose destination must already be open), so
-  the shell cannot save fd 1 and restore it around an in-process builtin. The
-  port sets `PORT_CAPTURE_STREAM`, which makes jsh capture a `$(...)` body
-  through an `open_memstream` buffer and redirect a builtin's stdout through a
-  `fopen`'d file, both by swapping the `jout` stream rather than rebinding fd 1.
-  Input redirects and targets other than stdout are not supported there; since
-  nothing can spawn, a builtin's output is the only output there is to capture.
+  the shell cannot rebind fd 1. So this is the fd-map model (no
+  `PORT_INHERIT_FDS`, so `PORT_SELF_FD_REBIND` is unset): `port_cap_begin`
+  captures output to a file the shell points `jout` at, and sets the capture fd
+  so a command the body spawns through the host (the demo's `/bin`) writes to
+  the same file. In the wasmtime smoke build nothing can spawn, so a builtin's
+  output is all there is to capture; in the demo build a `$(ls)` captures the
+  spawned command's output too. The capture file is a dot-prefixed temporary in
+  the cwd (the only writable place a preopen grants), so an `ls` without `-a`
+  inside the `$(...)` does not list it. Input redirects and targets other than
+  stdout are still not supported for an in-shell command without `dup2`.
   `port_dup`/`port_dup2` are defined only to complete the seam and always fail.
 - There are no pipes, so this is a `PORT_SERIAL` port like DOS; a pipeline of
   external commands cannot run (the stages fail to spawn), but a builtins-only

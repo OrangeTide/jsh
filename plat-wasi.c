@@ -4,8 +4,7 @@
  * Build with the wasi-sdk clang for wasm32-wasi (runs under wasmtime, or in a
  * browser through a WASI shim):
  *   $(WASI_SDK)/bin/clang -std=c99 -Os \
- *       -DPORT_INHERIT_FDS -DPORT_SERIAL -DPORT_CAPTURE_STREAM \
- *       jsh.c plat-wasi.c -o jsh.wasm
+ *       -DPORT_SERIAL jsh.c plat-wasi.c -o jsh.wasm
  *
  * WASI preview1 has no process creation: there is no fork, and no spawn or
  * exec. So by default this is the spawn model with port_spawn failing; an
@@ -17,11 +16,14 @@
  * There are no pipes either, so PORT_SERIAL.
  *
  * WASI also has no fd-copy primitive: dup and dup2 are not implemented in
- * wasi-libc (its only fd call is a move, fd_renumber), so the shell cannot save
- * fd 1 and restore it around an in-process builtin. PORT_CAPTURE_STREAM tells
- * jsh.c to capture a $(...) body and an output redirect of a builtin through
- * its stdout stream (jout) instead, so this port never needs port_dup or
- * port_dup2; they are defined only to satisfy the seam and always fail.
+ * wasi-libc (its only fd call is a move, fd_renumber), so the shell cannot
+ * rebind fd 1. This is therefore the fd-map model (PORT_INHERIT_FDS is left
+ * unset, so PORT_SELF_FD_REBIND is not set): a redirect reaches a spawned child
+ * through the fd map port_spawn is given, and an in-shell command's output is
+ * captured by the port_cap_* seam below, which points the shell's output stream
+ * (jout) at a file and routes a command the body spawns to the same file. So
+ * this port never needs port_dup or port_dup2; they are defined only to satisfy
+ * the seam and always fail.
  *
  * The C library is wasi-libc, reached through the usual <stdio.h> family, so no
  * PORT_LIBC_FREESTANDING. It is byte clean (no CR/LF translation), so port_init
@@ -143,7 +145,7 @@ port_closedir(port_dir *h)
 }
 #endif
 
-/* WASI has no fd-copy primitive. PORT_CAPTURE_STREAM keeps jsh.c from calling
+/* WASI has no fd-copy primitive. The fd-map model keeps jsh.c from calling
  * these on this port; they are here only to complete the seam, and fail. */
 int  port_dup(int fd)                  { (void)fd; errno = ENOSYS; return -1; }
 int  port_dup2(int oldfd, int newfd)   { (void)oldfd; (void)newfd; errno = ENOSYS; return -1; }
@@ -156,6 +158,12 @@ int port_ws_exited(int ws)   { (void)ws; return 1; }
 int port_ws_code(int ws)     { return ws; }
 int port_ws_signaled(int ws) { (void)ws; return 0; }
 int port_ws_termsig(int ws)  { (void)ws; return 0; }
+
+/* When >= 0, a spawned command's stdout (slot 1, if not otherwise placed) is
+ * sent here. The output-capture seam (port_cap_begin) sets it to the capture
+ * file's descriptor while it runs a $(...) body, so a command the body spawns
+ * through the host reaches the same file and is captured too. */
+static int cmdsub_out_fd = -1;
 
 /*************************************************************************
  * Running a command (spawn model, but WASI cannot spawn)
@@ -184,15 +192,18 @@ port_handle
 port_spawn(char **argv, const int fds[3], char **env)
 {
     char cwd[1024];
-    int argc = 0, st;
+    int argc = 0, st, out;
 
     (void)env;
     while (argv[argc] != NULL)
         argc++;
     if (port_getcwd(cwd, (int)sizeof cwd) == NULL)
         cwd[0] = '\0';
+    /* A redirect placed slot 1; else, while a $(...) is captured, the capture
+     * file; else the shell's own fd 1 (the host reads -1 as the console). */
+    out = fds[1] >= 0 ? fds[1] : cmdsub_out_fd;
     st = jsh_host_run((const char *const *)argv, argc,
-                      fds[0], fds[1], fds[2], cwd);
+                      fds[0], out, fds[2], cwd);
     if (st < 0) {		/* the host has no such command */
         write(STDERR_FILENO, argv[0], (size_t)strlen(argv[0]));
         write(STDERR_FILENO, ": not found\n", 12);
@@ -240,7 +251,10 @@ port_reap_nohang(int *ws, port_handle *who)
 }
 
 /*************************************************************************
- * Temporary files for the serial pipeline (a $(...) uses the stream instead)
+ * Temporary files for the serial pipeline and the output capture. They land in
+ * the current directory (the only writable place a WASI preopen grants) with a
+ * leading dot, so a command run inside a $(...) that lists the directory (ls
+ * without -a) does not show the capture file in its own captured output.
  *************************************************************************/
 
 char *
@@ -249,7 +263,7 @@ port_tmpname(char *buf, int cap)
     static unsigned seq;
     int n;
 
-    n = snprintf(buf, (size_t)cap, "jsht%03u.tmp", seq++ % 1000u);
+    n = snprintf(buf, (size_t)cap, ".jsht%03u.tmp", seq++ % 1000u);
     if (n <= 0 || n >= cap)
         return NULL;
     return buf;
@@ -258,37 +272,51 @@ port_tmpname(char *buf, int cap)
 int port_remove(const char *path)     { return remove(path); }
 
 /*************************************************************************
- * $(...) output capture (see port.h). WASI has no dup2 to rebind fd 1, so a
- * capture goes to a memory stream the shell points jout at; builtin output is
- * the only output to capture, since the body cannot spawn here. (A file
- * destination, used by a redirect, is an ordinary fopen.) Calls nest LIFO.
+ * Output capture (see port.h). WASI has no dup2 to rebind fd 1, so a capture
+ * goes to a file the shell points jout at, and cmdsub_out_fd is set to that
+ * file's descriptor so a command the body spawns through the host (the demo's
+ * /bin) writes to the same file and is captured too. The shell flushes jout
+ * before each spawn, so the two interleave in order. For a $(...) body the file
+ * is a temporary read back into a buffer; for a redirect it is the target file.
+ * Calls nest LIFO. This needs a writable directory (the runtime's preopen);
+ * jsh runs where one is granted.
  *************************************************************************/
 #define PORT_CAP_MAX 16
-static struct { FILE *fp; char *mbuf; size_t msz; int readback; } port_cap_stk[PORT_CAP_MAX];
+static struct {
+    FILE *fp;
+    int prev_out;
+    int readback;
+    char path[JSH_TMPMAX];
+} port_cap_stk[PORT_CAP_MAX];
 static int port_cap_sp;
 
 FILE *
 port_cap_begin(const char *path, int append)
 {
-    FILE *f;
-    int i = port_cap_sp;
+    char tmp[JSH_TMPMAX];
+    FILE *fp;
+    int i = port_cap_sp, readback = (path == NULL);
 
     if (i >= PORT_CAP_MAX)
         return NULL;
-    port_cap_stk[i].mbuf = NULL;
-    port_cap_stk[i].msz = 0;
-    if (path == NULL) {
-        f = open_memstream(&port_cap_stk[i].mbuf, &port_cap_stk[i].msz);
-        port_cap_stk[i].readback = 1;
-    } else {
-        f = fopen(path, append ? "ab" : "wb");
-        port_cap_stk[i].readback = 0;
+    if (readback) {
+        if (!port_tmpname(tmp, sizeof tmp))
+            return NULL;
+        path = tmp;
+        append = 0;
     }
-    if (f == NULL)
+    fp = fopen(path, append ? "ab" : "wb");
+    if (fp == NULL)
         return NULL;
-    port_cap_stk[i].fp = f;
+    port_cap_stk[i].fp = fp;
+    port_cap_stk[i].readback = readback;
+    port_cap_stk[i].prev_out = cmdsub_out_fd;
+    port_cap_stk[i].path[0] = '\0';
+    if (readback)
+        snprintf(port_cap_stk[i].path, JSH_TMPMAX, "%s", path);
+    cmdsub_out_fd = fileno(fp);	/* a spawned child's stdout joins this file */
     port_cap_sp++;
-    return f;
+    return fp;
 }
 
 int
@@ -303,14 +331,31 @@ port_cap_end(FILE *stream, char **buf)
         return -1;
     i = --port_cap_sp;
     fflush(port_cap_stk[i].fp);
-    fclose(port_cap_stk[i].fp);		/* for a capture, flushes/terminates mbuf */
+    fclose(port_cap_stk[i].fp);
+    cmdsub_out_fd = port_cap_stk[i].prev_out;
     if (port_cap_stk[i].readback) {
-        if (buf != NULL && port_cap_stk[i].mbuf != NULL) {
-            *buf = port_cap_stk[i].mbuf;	/* ownership passes to the caller */
-            len = (int)port_cap_stk[i].msz;
-        } else {
-            free(port_cap_stk[i].mbuf);
+        if (buf != NULL) {
+            int fd = port_open_read(port_cap_stk[i].path);
+
+            if (fd >= 0) {
+                char *b = NULL, chunk[512];
+                long r;
+
+                while ((r = port_read(fd, chunk, (long)sizeof chunk)) > 0) {
+                    char *nb = realloc(b, (size_t)len + (size_t)r + 1);
+
+                    if (nb == NULL) { free(b); b = NULL; len = 0; break; }
+                    b = nb;
+                    memcpy(b + len, chunk, (size_t)r);
+                    len += (int)r;
+                }
+                if (b != NULL)
+                    b[len] = '\0';
+                *buf = b;
+                port_close(fd);
+            }
         }
+        port_remove(port_cap_stk[i].path);
     }
     return len;
 }

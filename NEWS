@@ -2,6 +2,15 @@ NEWS -- user-visible changes in jsh
 
 Unreleased
 
+- The output of a $(...), of a builtin, and of a function sent to a file is now
+  captured through one port seam (port_cap_begin/port_cap_end) on every
+  platform. jsh.c carries no platform-specific capture code: the WASI-only
+  PORT_CAPTURE_STREAM macro and the port_cmdsub_out seam call are gone. A
+  builtin or function whose stdout goes to a file now has its output captured on
+  every platform, including the fd-map platforms where it was dropped before, and
+  a function with a redirect keeps the variables it sets. WASI is reclassified to
+  the fd-map model (it has no dup2), which also lets an external command's
+  redirect reach the demo's /bin.
 - Removed the experimental in-process applet build (make port-wasi-applets).
   Linking the utilities into the shell made jsh a busybox-style multi-call
   binary, which is not what jsh is for, and it put applet-specific code in jsh.c.

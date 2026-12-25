@@ -65,22 +65,23 @@ OUT_dos16    ?= jsh-dos16.exe
 TEST_dos16   ?= test-dos16.sh
 LIBS_dos16   ?= -li86
 
-# --- WASI: spawn model (but WASI cannot spawn), serial, stream capture.
+# --- WASI: spawn model (but WASI cannot spawn), fd map, serial.
 #     Built with the wasi-sdk clang for wasm32-wasi and run under wasmtime.
 #     WASI has no fork/spawn, so externals report "not found" and jsh is a
-#     builtins-only shell; it has no dup/dup2, so PORT_CAPTURE_STREAM routes a
-#     $(...) and a builtin's output redirect through the stdout stream. Set
-#     WASI_SDK to the install if it is not at $(HOME)/wasi-sdk. ---
+#     builtins-only shell; it has no dup/dup2, so it is the fd-map model (no
+#     PORT_INHERIT_FDS) and an in-shell command's output is captured through the
+#     port_cap_* seam (a temporary file here, so a $(...) can also capture a
+#     command it spawns through the host). Set WASI_SDK to the install if it is
+#     not at $(HOME)/wasi-sdk. ---
 WASI_SDK     ?= $(HOME)/wasi-sdk
 CC_wasi      ?= $(WASI_SDK)/bin/clang
 # setjmp/longjmp on wasm needs LLVM's SjLj lowering (-wasm-enable-sjlj), lowered
 # to the standard exception-handling proposal (-wasm-use-legacy-eh=false) that
 # wasmtime and browsers accept; getpid needs the emulation library (WASI has no
-# pid); _POSIX_C_SOURCE exposes open_memstream under c99.
+# pid); _POSIX_C_SOURCE exposes fileno under c99.
 FLAGS_wasi   ?= -D_POSIX_C_SOURCE=200809L -D_WASI_EMULATED_GETPID \
                 -mllvm -wasm-enable-sjlj -mllvm -wasm-use-legacy-eh=false \
-                -DPORT_INHERIT_FDS -DPORT_SERIAL -DPORT_CAPTURE_STREAM \
-                -DPORT_HAVE_GLOB
+                -DPORT_SERIAL -DPORT_HAVE_GLOB
 OUT_wasi     ?= jsh.wasm
 TEST_wasi    ?= test-wasi.sh
 LIBS_wasi    ?= -lsetjmp -lwasi-emulated-getpid
