@@ -99,6 +99,11 @@ check 'field split'     'v="a b   c"; for w in $v; do echo [$w]; done' '[a]
 check 'assign+use'      'a=5; echo $a'                      '5'
 check 'arithmetic'      'echo $((2 + 3 * 4))'               '14'
 check 'arith var'       'n=10; echo $((n / 2 - 1))'         '4'
+check 'arith assign'    'echo $((x = 5)) $x'                '5 5'
+check 'arith compound'  'x=10; echo $((x += 3)) $x'         '13 13'
+check 'arith chain'     'echo $((a = b = 7)) $a $b'         '7 7 7'
+check 'arith mod assign' 'y=10; echo $((y %= 3)) $y'        '1 1'
+check 'arith eq noassign' 'k=5; echo $((k == 5)) $k'        '1 5'
 check 'cmdsub'          'echo [$(echo inner)]'              '[inner]'
 check 'cmdsub nested'   'echo $(echo $(echo deep))'         'deep'
 

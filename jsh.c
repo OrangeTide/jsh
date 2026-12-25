@@ -66,7 +66,10 @@
  *   + -
  *   < <= > >=
  *   == !=
- * There is no assignment inside $(( )); division or modulo by zero yields 0.
+ *   = += -= *= /= %=  (assignment, right-associative)
+ * An assignment stores into the named variable (local if one is in scope,
+ * else global) and yields the stored value. Division or modulo by zero
+ * yields 0.
  *
  * Word expansion order
  * --------------------
@@ -2839,8 +2842,10 @@ import_environ(void)
  * A small recursive-descent evaluator over C long, so the range is the same at
  * least 32 bits on every platform (and not the 16 bits a 16-bit int would give
  * on real-mode DOS). Precedence, high to low: unary +/-, * / %, binary + -,
- * relational < <= > >=, equality == !=. A bare identifier is a variable
- * reference (its value read with get_var and parsed as a long, 0 if unset).
+ * relational < <= > >=, equality == !=, assignment = += -= *= /= %= (lowest,
+ * right-associative). A bare identifier is a variable reference (its value
+ * read with get_var and parsed as a long, 0 if unset); an identifier on the
+ * left of an assignment operator is the target, set with set_var.
  * Division or modulo by zero yields 0.
  * Parsing stops at the first character it cannot consume, e.g. the ')' that
  * closes the expression, so the caller need not pre-terminate the substring.
@@ -2854,7 +2859,7 @@ arith_skip(void)
         arith_p++;
 }
 
-static long arith_expr(void);
+static long arith_assign(void);
 
 static long
 arith_primary(void)
@@ -2864,7 +2869,7 @@ arith_primary(void)
     arith_skip();
     if (*arith_p == '(') {
         arith_p++;
-        v = arith_expr();
+        v = arith_assign();
         arith_skip();
         if (*arith_p == ')')
             arith_p++;
@@ -2988,11 +2993,74 @@ arith_expr(void)
     return v;
 }
 
+/*
+ * arith_assign - the lowest precedence level: assignment to a variable.
+ *
+ * An assignment is a bare identifier followed by one of = += -= *= /= %=.
+ * It is right-associative, so a = b = 3 sets both to 3, and the result is
+ * the value stored. The name is set in whatever frame already holds it (a
+ * local stays local), or created in the global frame, matching set_var's
+ * scope rules for an ordinary assignment. Anything that is not an lvalue
+ * assignment falls through to a plain expression, so the identifier scan is
+ * rewound before arith_expr runs.
+ */
+static long
+arith_assign(void)
+{
+    const char *save;
+    char name[MAXVARNAME];
+    int i = 0;
+    long rhs, cur;
+    char op = 0;
+
+    arith_skip();
+    save = arith_p;
+    if (isalpha((unsigned char)*arith_p) || *arith_p == '_') {
+        while ((isalnum((unsigned char)*arith_p) || *arith_p == '_')
+               && i < MAXVARNAME - 1)
+            name[i++] = *arith_p++;
+        name[i] = '\0';
+        arith_skip();
+        if (*arith_p == '=' && arith_p[1] != '=') {
+            op = '=';
+            arith_p++;
+        } else if ((*arith_p == '+' || *arith_p == '-' || *arith_p == '*' ||
+                    *arith_p == '/' || *arith_p == '%') && arith_p[1] == '=') {
+            op = *arith_p;
+            arith_p += 2;
+        }
+        if (op != 0) {
+            char buf[24];
+            const char *val;
+
+            rhs = arith_assign();
+            if (op == '=') {
+                cur = rhs;
+            } else {
+                val = get_var(name);
+                cur = val ? atol(val) : 0;
+                switch (op) {
+                case '+': cur += rhs; break;
+                case '-': cur -= rhs; break;
+                case '*': cur *= rhs; break;
+                case '/': cur = rhs ? cur / rhs : 0; break;
+                case '%': cur = rhs ? cur % rhs : 0; break;
+                }
+            }
+            snprintf(buf, sizeof(buf), "%ld", cur);
+            set_var(name, buf);
+            return cur;
+        }
+    }
+    arith_p = save;
+    return arith_expr();
+}
+
 static long
 arith_eval(const char *expr)
 {
     arith_p = expr;
-    return arith_expr();
+    return arith_assign();
 }
 
 /*****************************************************************************
