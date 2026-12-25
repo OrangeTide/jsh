@@ -65,6 +65,7 @@ const resetBtn = $("reset");
 const psSpan = $("ps");
 
 let wasmModule = null;
+let boxModule = null;
 let wasmError = null;
 
 // The live session: the commands run so far, the merged output the last replay
@@ -82,17 +83,27 @@ let ended = false;
 const history = [];
 let histPos = 0;
 
-// Compile jsh.wasm once, up front.
+// Compile a .wasm to a Module, trying the streaming path first.
+async function compileWasm(url) {
+    try {
+        return await WebAssembly.compileStreaming(fetch(url));
+    } catch (e) {
+        return await WebAssembly.compile(await (await fetch(url)).arrayBuffer());
+    }
+}
+
+// Compile jsh.wasm and the /bin box.wasm once, up front. box is optional: if it
+// fails to load the shell still runs and externals report "not found".
 (async () => {
     try {
-        wasmModule = await WebAssembly.compileStreaming(fetch("jsh.wasm"));
+        wasmModule = await compileWasm("jsh.wasm");
+    } catch (e2) {
+        wasmError = e2;
+    }
+    try {
+        boxModule = await compileWasm("box.wasm");
     } catch (e) {
-        try {
-            const bytes = await (await fetch("jsh.wasm")).arrayBuffer();
-            wasmModule = await WebAssembly.compile(bytes);
-        } catch (e2) {
-            wasmError = e2;
-        }
+        boxModule = null;
     }
     if (wasmError) {
         input.disabled = true;
@@ -123,18 +134,30 @@ let histPos = 0;
     }
 })();
 
-// The demo's /bin. jsh's WASI build cannot spawn, so port_spawn calls the host
-// function "jsh.run" this builds; it runs a small set of file commands against
-// the sandbox filesystem (the preopened directory) and writes to the command's
-// descriptors, resolving relative paths against the shell's current directory,
-// which port_spawn passes as the last argument. A command it does not know
-// returns -1, and jsh reports "not found", exactly as a missing program would.
-// The filesystem lives only for one
-// replay, and the whole session replays each time, so the files a command makes
-// are rebuilt deterministically on the next command.
+// The demo's /bin is one multi-call WebAssembly module, box.wasm, built from the
+// very same C utilities as every other jsh target (cmd/box.c dispatching on the
+// name). jsh's WASI build cannot spawn, so port_spawn calls the host function
+// "jsh.run" this builds; run() instantiates box against the shell's own
+// filesystem and terminal, so the real ls, cat, grep, wc, sort and the rest act
+// on the sandbox the shell sees. A name box does not carry makes run() return
+// -1, and jsh reports "not found", exactly as a missing program would. The
+// filesystem lives only for one replay, and the whole session replays each
+// time, so the files a command makes are rebuilt deterministically next time.
+//
+// box resolves a relative path against a preopen set to the shell's current
+// directory, so it honors cd; absolute paths are not used by the examples and
+// are left unsupported. A redirect (cmd < file) is passed through as the child's
+// standard input; a bare standard input is left empty so a filter does not read
+// the replayed session script.
+const BOX_APPLETS = new Set([
+    "echo", "cat", "pwd", "env", "true", "false", "ls", "rm", "mkdir", "mv",
+    "cp", "rmdir", "wc", "head", "tail", "cut", "stat", "touch", "ln", "tr",
+    "grep", "sed", "hexdump", "tee", "cmp", "uniq", "seq", "sort", "mktemp",
+]);
+
 function makeBin(wasi) {
-    const enc = new TextEncoder();
     const dec = new TextDecoder();
+    const enc = new TextEncoder();
     let mem = null;
 
     const cstr = (ptr) => {
@@ -151,16 +174,12 @@ function makeBin(wasi) {
         return a;
     };
     const root = () => wasi.fds[3].dir;		// the preopened Directory
-    const put = (fd, s) => wasi.fds[fd].fd_write(enc.encode(s));
-    const base = (p) => p.split("/").pop();
+    const split = (path) => path.split("/").filter((p) => p !== "" && p !== ".");
 
-    // The shell's current directory, set per command from the cwd the WASI port
-    // passes to run(). jsh resolves paths through wasi-libc, which honors cd, but
-    // these /bin commands resolve paths themselves, so they must start from the
-    // same directory or they would ignore cd and always act on the root. cwd is
-    // an absolute logical path ("/" is the preopen root); walk it to the inode,
-    // falling back to the root if any component is missing.
-    let cwd = root;
+    // The Directory at an absolute logical path ("/" is the preopen root),
+    // falling back to the root if any component is missing so a child always
+    // starts somewhere sane. box's "." preopen is set from this, so a command
+    // resolves relative paths against the shell's current directory.
     const dirAt = (parts) => {
         let dir = root();
         for (const p of parts) {
@@ -171,225 +190,58 @@ function makeBin(wasi) {
         }
         return dir;
     };
-    const split = (path) => path.split("/").filter((p) => p !== "" && p !== ".");
-    const setCwd = (path) => {
-        cwd = () => dirAt(split(path || ""));
-    };
-
-    // The directory a path is resolved against: the root for an absolute path,
-    // the current directory for a relative one.
-    const startOf = (path) => (path[0] === "/" ? root() : cwd());
-
-    // Resolve path to { parent directory, final name }, or null if a directory
-    // along the way is missing. entryAt returns the inode at path, or null.
-    const locate = (path) => {
-        const parts = split(path);
-        if (!parts.length)
-            return null;
-        let dir = startOf(path);
-        for (let i = 0; i < parts.length - 1; i++) {
-            const e = dir.contents.get(parts[i]);
-            if (!(e instanceof Directory))
-                return null;
-            dir = e;
-        }
-        return { parent: dir, name: parts[parts.length - 1] };
-    };
-    const entryAt = (path) => {
-        const l = locate(path);
-        return l ? l.parent.contents.get(l.name) || null : null;
-    };
-    // Split argv into single-letter flags (-a, -rf) and operands.
-    const parse = (args) => {
-        const flags = new Set(), ops = [];
-        for (const a of args) {
-            if (a.length > 1 && a[0] === "-")
-                for (const c of a.slice(1)) flags.add(c);
-            else
-                ops.push(a);
-        }
-        return { flags, ops };
-    };
-
-    const listDir = (dir, out, all) => {
-        const names = [...dir.contents.keys()]
-            .filter((n) => all || !n.startsWith("."))
-            .sort();
-        if (names.length)
-            put(out, names.join("\n") + "\n");
-    };
-    const rmTree = (dir, name) => {	// remove name under dir, recursively
-        const e = dir.contents.get(name);
-        if (e instanceof Directory)
-            for (const k of [...e.contents.keys()]) rmTree(e, k);
-        dir.contents.delete(name);
-    };
-
-    const cmds = {
-        ls(args, out, err) {
-            const { flags, ops } = parse(args);
-            const targets = ops.length ? ops : ["."];
-            let status = 0;
-            for (const t of targets) {
-                const e = t === "." ? cwd() : entryAt(t);
-                if (e == null) {
-                    put(err, "ls: " + t + ": No such file or directory\n");
-                    status = 1;
-                } else if (e instanceof Directory) {
-                    if (targets.length > 1) put(out, t + ":\n");
-                    listDir(e, out, flags.has("a"));
-                } else {
-                    put(out, t + "\n");
-                }
-            }
-            return status;
-        },
-        cat(args, out, err) {
-            const { ops } = parse(args);
-            let status = 0;
-            for (const f of ops) {
-                const e = entryAt(f);
-                if (e instanceof File)
-                    wasi.fds[out].fd_write(e.data);
-                else if (e instanceof Directory) {
-                    put(err, "cat: " + f + ": Is a directory\n");
-                    status = 1;
-                } else {
-                    put(err, "cat: " + f + ": No such file or directory\n");
-                    status = 1;
-                }
-            }
-            return status;
-        },
-        touch(args, out, err) {
-            let status = 0;
-            for (const f of parse(args).ops) {
-                const l = locate(f);
-                if (!l) {
-                    put(err, "touch: cannot touch " + f + "\n");
-                    status = 1;
-                } else if (!l.parent.contents.has(l.name)) {
-                    l.parent.contents.set(l.name, new File([]));
-                }
-            }
-            return status;
-        },
-        rm(args, out, err) {
-            const { flags, ops } = parse(args);
-            let status = 0;
-            for (const f of ops) {
-                const l = locate(f);
-                const e = l && l.parent.contents.get(l.name);
-                if (!e) {
-                    if (!flags.has("f")) {
-                        put(err, "rm: " + f + ": No such file or directory\n");
-                        status = 1;
-                    }
-                } else if (e instanceof Directory && !flags.has("r")) {
-                    put(err, "rm: " + f + ": is a directory\n");
-                    status = 1;
-                } else {
-                    rmTree(l.parent, l.name);
-                }
-            }
-            return status;
-        },
-        mkdir(args, out, err) {
-            let status = 0;
-            for (const d of parse(args).ops) {
-                const l = locate(d);
-                if (!l || l.parent.contents.has(l.name)) {
-                    put(err, "mkdir: " + d + ": cannot create directory\n");
-                    status = 1;
-                } else {
-                    l.parent.contents.set(l.name, new Directory(new Map()));
-                }
-            }
-            return status;
-        },
-        rmdir(args, out, err) {
-            let status = 0;
-            for (const d of parse(args).ops) {
-                const l = locate(d);
-                const e = l && l.parent.contents.get(l.name);
-                if (!(e instanceof Directory)) {
-                    put(err, "rmdir: " + d + ": No such directory\n");
-                    status = 1;
-                } else if (e.contents.size) {
-                    put(err, "rmdir: " + d + ": Directory not empty\n");
-                    status = 1;
-                } else {
-                    l.parent.contents.delete(l.name);
-                }
-            }
-            return status;
-        },
-        cp(args, out, err) {
-            const { ops } = parse(args);
-            if (ops.length < 2) {
-                put(err, "usage: cp src dst\n");
-                return 2;
-            }
-            const src = entryAt(ops[0]);
-            if (!(src instanceof File)) {
-                put(err, "cp: " + ops[0] + ": No such file\n");
-                return 1;
-            }
-            const l = locate(ops[1]);
-            const dst = l && l.parent.contents.get(l.name);
-            if (dst instanceof Directory)
-                dst.contents.set(base(ops[0]), new File(src.data));
-            else if (l)
-                l.parent.contents.set(l.name, new File(src.data));
-            else {
-                put(err, "cp: " + ops[1] + ": No such file or directory\n");
-                return 1;
-            }
-            return 0;
-        },
-        mv(args, out, err) {
-            const { ops } = parse(args);
-            if (ops.length < 2) {
-                put(err, "usage: mv src dst\n");
-                return 2;
-            }
-            const sl = locate(ops[0]);
-            const src = sl && sl.parent.contents.get(sl.name);
-            if (!src) {
-                put(err, "mv: " + ops[0] + ": No such file or directory\n");
-                return 1;
-            }
-            const l = locate(ops[1]);
-            const dst = l && l.parent.contents.get(l.name);
-            if (dst instanceof Directory)
-                dst.contents.set(base(ops[0]), src);
-            else if (l)
-                l.parent.contents.set(l.name, src);
-            else {
-                put(err, "mv: " + ops[1] + ": No such file or directory\n");
-                return 1;
-            }
-            sl.parent.contents.delete(sl.name);
-            return 0;
-        },
-    };
 
     const run = (argvPtr, argc, fd0, fd1, fd2, cwdPtr) => {
         const argv = argvOf(argvPtr, argc);
-        setCwd(cwdPtr ? cstr(cwdPtr) : "");
-        const fn = cmds[base(argv[0])];
-        if (!fn)
+        const name = argv[0].split("/").pop();
+        if (!boxModule || !BOX_APPLETS.has(name))
             return -1;			// unknown command: jsh says "not found"
-        const out = fd1 < 0 ? 1 : fd1;
-        const err = fd2 < 0 ? 2 : fd2;
+        const cwdDir = dirAt(split(cwdPtr ? cstr(cwdPtr) : ""));
+        const out = fd1 < 0 ? 1 : fd1, err = fd2 < 0 ? 2 : fd2;
+        // Share jsh's terminal streams, and for a redirect its open file; a bare
+        // standard input is left empty so a filter does not read the session
+        // script. The "." preopen is the shell's cwd, so paths resolve as jsh's.
+        const stdin = (fd0 >= 3 && wasi.fds[fd0]) ? wasi.fds[fd0]
+            : new OpenFile(new File([]));
+        const fds = [
+            stdin, wasi.fds[out], wasi.fds[err],
+            new PreopenDirectory(".", cwdDir.contents),
+        ];
+        const child = new WASI(argv, [], fds, { debug: false });
         try {
-            return fn(argv.slice(1), out, err) | 0;
+            const inst = new WebAssembly.Instance(boxModule, {
+                wasi_snapshot_preview1: child.wasiImport,
+            });
+            return child.start(inst) | 0;
         } catch (e) {
-            put(err, base(argv[0]) + ": " + e.message + "\n");
+            if (e instanceof WASIProcExit)
+                return e.code;
+            wasi.fds[err].fd_write(enc.encode(name + ": " + e.message + "\n"));
             return 1;
         }
     };
     return { run, setMemory: (m) => { mem = m; } };
+}
+
+// A fresh starting filesystem for each replay: a few small text files so the
+// real utilities (ls, cat, wc, sort, grep) have something to act on from the
+// start. Names avoid those the examples create (notes/, lib.sh). The map is
+// rebuilt each run, so the sandbox is identical every replay.
+function initialFS() {
+    const enc = new TextEncoder();
+    const f = (s) => new File(enc.encode(s));
+    return new Map([
+        ["README", f(
+            "jsh, compiled to WebAssembly, running in your browser.\n" +
+            "Its /bin is the real jsh utility suite, built to one wasm module.\n" +
+            "Try: ls; cat README; wc poem.txt; sort fruits.txt; " +
+            "grep -c an fruits.txt\n")],
+        ["fruits.txt", f("banana\napple\ncherry\napple\nbanana\ndate\n")],
+        ["poem.txt", f(
+            "the sea is calm tonight\n" +
+            "the tide is full the moon lies fair\n" +
+            "upon the straits\n")],
+    ]);
 }
 
 // Run the whole session script in a fresh jsh.wasm, returning jsh's output and
@@ -401,7 +253,7 @@ function runSession(script) {
     const dec = new TextDecoder();
     const stdin = new OpenFile(new File(enc.encode(script)));
     const console = new OpenFile(new File([]));  /* stdout and stderr both */
-    const fds = [stdin, console, console, new PreopenDirectory(".", new Map())];
+    const fds = [stdin, console, console, new PreopenDirectory(".", initialFS())];
     const wasi = new WASI(["jsh", "-i"], [], fds, { debug: false });
     const bin = makeBin(wasi);
 

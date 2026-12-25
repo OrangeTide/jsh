@@ -204,10 +204,29 @@ test: test-posix
 # docs/ directory with any static file server, then open index.html. The demo
 # build adds PORT_WASI_HOST_SPAWN, so the page's imported /bin (ls, cat, ...)
 # runs; the plain port-wasi build the smoke test uses leaves that import out.
-demo: $(SRC) plat-wasi.c $(HDR)
+# The demo's /bin is one multi-call wasm (cmd/box.c dispatching on argv[0]),
+# not the thirty separate .wasm the suite would otherwise be; the page runs it
+# with argv[0] set to the command name. Each applet keeps its own main, compiled
+# with -Dmain=<name>_main so the names do not collide. sleep is left out: it
+# would block the page's single thread.
+BOX_CMDS = echo cat pwd env true false ls rm mkdir mv cp rmdir wc head tail \
+           cut stat touch ln tr grep sed hexdump tee cmp uniq seq sort mktemp
+BOXOBJ   = cmd/.boxobj
+
+demo: $(SRC) plat-wasi.c $(HDR) cmd/box.c $(CMD_LIB) cmd/platx-wasi.c $(CMD_HDR)
 	$(CC_wasi) $(CSTD) $(CFLAGS) $(FLAGS_wasi) -DPORT_WASI_HOST_SPAWN \
 	    -o docs/jsh.wasm $(SRC) plat-wasi.c $(LIBS_wasi)
 	@echo "built docs/jsh.wasm (with the demo /bin host bridge)"
+	@mkdir -p $(BOXOBJ)
+	@for u in $(BOX_CMDS); do \
+	    echo "  CC   $(BOXOBJ)/$$u.o"; \
+	    $(CC_wasi) $(CSTD) $(CFLAGS) $(FLAGS_wasi) -DPORT_HAVE_GLOB \
+	        -Dmain=$${u}_main -I. -c cmd/$$u.c -o $(BOXOBJ)/$$u.o || exit 1; \
+	done
+	$(CC_wasi) $(CSTD) $(CFLAGS) $(FLAGS_wasi) -DPORT_HAVE_GLOB -I. \
+	    -o docs/box.wasm cmd/box.c $(CMD_LIB) cmd/platx-wasi.c plat-wasi.c \
+	    $(BOXOBJ)/*.o $(LIBS_wasi)
+	@echo "built docs/box.wasm (the demo's multi-call /bin)"
 
 version:
 	@echo $(VERSION)
@@ -259,7 +278,7 @@ uninstall-cmd:
 clean:
 	rm -f $(OUT_posix) $(OUT_win32) $(OUT_jos) $(OUT_skjegg) $(OUT_dos) \
 	      $(OUT_dos16) $(OUT_wasi) $(DISTNAME).tar.gz $(CMD_BINS)
-	rm -rf cmd/win32 cmd/dos cmd/dos16 cmd/wasi
+	rm -rf cmd/win32 cmd/dos cmd/dos16 cmd/wasi $(BOXOBJ)
 
 .PHONY: all cmd test test-cmd-posix test-cmd-win32 test-cmd-dos test-cmd-wasi \
         demo version release-check dist install uninstall install-cmd \

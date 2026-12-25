@@ -2,8 +2,10 @@
 
 A static page that runs the WASI build of jsh (`jsh.wasm`) in the browser. You
 type a jsh script, it runs in a fresh WebAssembly sandbox with the script on
-standard input, and its output is shown. WASI cannot start another program, so
-it is a builtins-only shell: external commands report `not found`.
+standard input, and its output is shown. WASI itself cannot start another
+program, so the demo gives jsh a `/bin`: the real jsh utility suite, compiled to
+one WebAssembly module (`box.wasm`), so `ls`, `cat`, `grep`, `wc`, `sort`,
+`sed`, `cut` and the rest actually run (see the design note below).
 
 Each run is a fresh shell, so variables and files do not carry between runs.
 Because GitHub Pages cannot send the COOP/COEP headers a `SharedArrayBuffer`
@@ -17,13 +19,15 @@ once, the way piping a script into a shell does.
   (@bjorn3/browser_wasi_shim 0.4.2, MIT / Apache-2.0), vendored unchanged.
 - `jsh.wasm` -- built from `jsh.c` + `plat-wasi.c`; not committed. CI builds it;
   for local preview, `make demo` writes it here.
+- `box.wasm` -- the `/bin`: the cmd suite (`cmd/box.c` dispatching on `argv[0]`)
+  built to one module; also not committed, also written by `make demo`.
 
 ## Local preview
 
 From the repository root:
 
 ```
-make demo                 # builds docs/jsh.wasm with the wasi-sdk
+make demo                 # builds docs/jsh.wasm and docs/box.wasm (wasi-sdk)
 ```
 
 Then serve this directory with any static file server (the `.wasm` must be
@@ -43,22 +47,31 @@ Settings -> Pages by selecting "GitHub Actions" as the source.
 
 The demo build adds one import, `jsh.run`. WASI cannot spawn, so `port_spawn`
 hands a command's `argv`, its three descriptors, and the shell's current
-directory to that host function, and `app.js` runs a small set of file commands
-(`ls`, `cat`, `touch`, `rm`, `mkdir`, `cp`, `mv`) against the shim filesystem.
-The "programs" are JavaScript, not separate `.wasm` files, and the filesystem is
-rebuilt on each deterministic replay, so nothing persists between runs. The
-current directory has to be passed on each call because there is no long-lived
-kernel here to hold it; jsh resolves its own paths through wasi-libc, which
-honors `cd`, but the host `/bin` resolves paths itself and would otherwise
-ignore `cd`.
+directory to that host function. `app.js` instantiates `box.wasm` with those
+arguments, sharing the shell's own terminal streams and its filesystem (a
+preopen set to the shell's current directory, so a command resolves relative
+paths exactly as jsh does and its writes are visible back to the shell). A name
+`box` does not carry makes the bridge return -1, so jsh reports `not found` as
+it would for any missing program. The filesystem is rebuilt on each
+deterministic replay, so nothing persists between runs.
+
+The `/bin` is one module rather than one `.wasm` per utility on purpose: each
+standalone utility statically links its own copy of libc and the plat seam, so
+thirty of them would be some eight megabytes, while `box.wasm` carries that
+shared code once and is under a megabyte. It is the same C the other jsh targets
+build, so the browser runs the real `grep`, `wc`, `sort` and friends, not
+JavaScript look-alikes. `sleep` is left out of the browser build: it would block
+the page's single thread. Instantiating a fresh `box` instance per command keeps
+each command's static state clean; pipelines and redirects work because jsh's
+serial path stages them through temporary files in the shared sandbox.
 
 A fuller "browser OS" is possible and well understood: a JS kernel owning a
-process table (pid, state, cwd, env, fd table), real `.wasm` programs loaded and
-cached as `WebAssembly.Module`s and run as fresh instances, an OPFS-backed
-filesystem for persistence, and a worker per process using `SharedArrayBuffer`
-and `Atomics.wait` for blocking reads, `waitpid`, and out-of-band termination.
-The syscall ABI for that stays close to WASI preview1 with `proc_spawn` and
-`proc_wait` added, the same shape as our one `jsh.run` extension.
+process table (pid, state, cwd, env, fd table), per-utility modules run as
+long-lived processes, an OPFS-backed filesystem for persistence, and a worker
+per process using `SharedArrayBuffer` and `Atomics.wait` for blocking reads,
+`waitpid`, and out-of-band termination. The syscall ABI for that stays close to
+WASI preview1 with `proc_spawn` and `proc_wait` added, the same shape as our one
+`jsh.run` extension.
 
 We do not pursue that here on purpose. GitHub Pages cannot send the COOP/COEP
 headers a `SharedArrayBuffer` needs, which rules out the worker model and
@@ -66,5 +79,5 @@ blocking stdin, and OPFS plus a module cache would trade the deterministic,
 synchronous replay for async I/O and a much larger harness. The simple
 single-threaded, whole-script model is the right fit for a static page whose job
 is to show jsh, not to be an operating system. None of that lives in `jsh.c`:
-jsh stays the WASI shell it already is, and only this directory's harness would
-grow if the scope ever changed.
+jsh stays the WASI shell it already is, and only this directory's harness and
+`cmd/box.c` carry the demo's `/bin`.

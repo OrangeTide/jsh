@@ -45,12 +45,15 @@
 <details class="known">
     <summary>Known limitations</summary>
     <ul>
-        <li>The browser build cannot launch real programs. It ships a small
-            <code>/bin</code> (<code>ls</code>, <code>cat</code>,
-            <code>touch</code>, <code>rm</code>, <code>mkdir</code>,
-            <code>rmdir</code>, <code>cp</code>, <code>mv</code>) that the page
-            runs on the sandbox filesystem; any other external command is
-            reported as not found.</li>
+        <li>WASI cannot launch a separate program, so the page gives jsh a
+            <code>/bin</code>: the real jsh utility suite compiled to one
+            WebAssembly module, run on the sandbox filesystem. It carries
+            <code>ls</code>, <code>cat</code>, <code>grep</code>,
+            <code>sed</code>, <code>wc</code>, <code>sort</code>,
+            <code>cut</code>, <code>head</code>, <code>tail</code>,
+            <code>tr</code>, <code>cp</code>, <code>mv</code>, <code>mkdir</code>
+            and more; <code>sleep</code> is left out (it would freeze the page),
+            and any name it does not carry is reported as not found.</li>
         <li>A quoted string must open and close on the same line. jsh does not
             continue a string across lines, so a newline or a trailing
             backslash inside <code>"..."</code> or <code>'...'</code> is not a
