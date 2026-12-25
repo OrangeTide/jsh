@@ -2,6 +2,18 @@ NEWS -- user-visible changes in jsh
 
 Unreleased
 
+- The cmd suite gained more utilities. Everywhere: tr, grep (fixed-string,
+  -nvic), sed (a single fixed-string s///), hexdump (-C), tee, cmp, uniq (-cdu),
+  seq, sort, mktemp and touch. Where the platform's extension seam supports them
+  (POSIX for now): ln (-s), chmod, chown, chgrp and mknod. They build with "make
+  cmd" and install with "make install-cmd" as before.
+- The browser demo's /bin is now the real cmd suite, not JavaScript. The
+  utilities are compiled to one multi-call WebAssembly module (box.wasm, built by
+  "make demo"), and the page runs it once per command against the sandbox
+  filesystem, so ls, cat, grep, sort and the rest are the same programs a jsh
+  system runs. The page seeds a few sample files to start. One module carries the
+  shared libc and seam once, where thirty separate .wasm would repeat them. These
+  are demo features, not part of jsh.
 - An experimental WASI build runs the cmd suite in-process, so a plain wasmtime
   with no host import and no second module runs ls, cat, grep and the rest.
   "make port-wasi-applets" links the utilities into the shell (plat-wasi.c built
