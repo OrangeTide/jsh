@@ -8,10 +8,14 @@
  *       jsh.c plat-wasi.c -o jsh.wasm
  *
  * WASI preview1 has no process creation: there is no fork, and no spawn or
- * exec. So this is the spawn model with port_spawn always failing; an external
- * command reports "not found", and jsh runs as a builtins-only shell, the same
- * graceful degrade the JOS and skjegg ports show when their spawn cannot carry
- * what a command needs. There are no pipes either, so PORT_SERIAL.
+ * exec. So by default this is the spawn model with port_spawn failing; an
+ * external command reports "not found", and jsh runs as a builtins-only shell,
+ * the same graceful degrade the JOS and skjegg ports show when their spawn
+ * cannot carry what a command needs. Two build options give it programs to run
+ * instead, each resolving a command without a real child: PORT_WASI_HOST_SPAWN
+ * routes port_spawn to a host import (the browser demo's /bin), and
+ * PORT_BUILTIN_APPLETS runs the cmd suite linked into the shell (cmd/applets.c).
+ * There are no pipes either, so PORT_SERIAL.
  *
  * WASI also has no fd-copy primitive: dup and dup2 are not implemented in
  * wasi-libc (its only fd call is a move, fd_renumber), so the shell cannot save

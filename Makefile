@@ -111,7 +111,7 @@ DISTFILES = jsh.c port.h plat-posix.c plat-jos.c plat-skjegg.c plat-win32.c \
             plat-dos.c plat-dos16.c plat-wasi.c Makefile README.md PORTING.md \
             NEWS jsh.1 test.sh test-win32.sh test-dos.sh test-dos16.sh \
             test-wasi.sh test-cmd-posix.sh test-cmd-win32.sh test-cmd-dos.sh \
-            test-cmd-wasi.sh
+            test-cmd-wasi.sh test-applets.sh
 # The cmd/ suite ships under its own subdirectory in the tarball: every source
 # and header (wildcards, so a new utility is picked up), its README and its
 # ignore file. The shell's own plat-*.c, already in DISTFILES, are what the
